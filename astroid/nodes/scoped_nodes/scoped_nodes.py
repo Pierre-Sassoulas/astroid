@@ -1844,7 +1844,7 @@ def get_wrapping_class(node: NodeNG) -> ClassDef | None:
     :returns: The class that wraps the given node
     """
 
-    klass = node.frame()
+    klass: FunctionDef | Module | ClassDef | Lambda | None = node.frame()
     while klass is not None and not isinstance(klass, ClassDef):
         if klass.parent is None:
             klass = None
@@ -1974,7 +1974,9 @@ class ClassDef(
 
         :returns: the the name and Const pair for each local
         """
-        locals_ = (("__module__", self.special_attributes.attr___module__),)
+        locals_: tuple[tuple[str, NodeNG], ...] = (
+            ("__module__", self.special_attributes.attr___module__),
+        )
         # __qualname__ is defined in PEP3155
         locals_ += (
             ("__qualname__", self.special_attributes.attr___qualname__),
@@ -2091,7 +2093,7 @@ class ClassDef(
         except StopIteration as e:
             raise InferenceError(node=caller.args[1], context=context) from e
         if isinstance(class_bases, (node_classes.Tuple, node_classes.List)):
-            bases = []
+            bases: list[SuccessfulInferenceResult] = []
             for base in class_bases.itered():
                 inferred = next(base.infer(context=context), None)
                 if inferred:
