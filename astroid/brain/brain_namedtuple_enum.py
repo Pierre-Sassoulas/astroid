@@ -503,6 +503,7 @@ def infer_enum_class(node: nodes.ClassDef) -> nodes.ClassDef:
 
             stmt = values[0].statement()
             import_stmt = ""
+            targets: Sequence[InferenceResult]
             if all(
                 isinstance(value, (nodes.Import, nodes.ImportFrom)) for value in values
             ):
