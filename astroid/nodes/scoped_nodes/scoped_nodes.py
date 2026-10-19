@@ -3025,7 +3025,9 @@ class ClassDef(
         """
         return True
 
-    def get_children(self):
+    # Brains put inferred values, such as Instance proxies, in bases, so the
+    # children of a class are wider than those of NodeNG.get_children.
+    def get_children(self) -> Iterator[SuccessfulInferenceResult]:  # type: ignore[override] # pyright: ignore[reportIncompatibleMethodOverride]
         if self.decorators is not None:
             yield self.decorators
 
