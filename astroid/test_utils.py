@@ -10,24 +10,20 @@ import contextlib
 import functools
 import sys
 import warnings
-from collections.abc import Callable
-from typing import TYPE_CHECKING, ParamSpec, TypeVar
+from collections.abc import Callable, Iterator
+from typing import ParamSpec, TypeVar
 
 import pytest
 
 from astroid import manager, nodes, transforms
 
-if TYPE_CHECKING:
-    from collections.abc import Generator
-
-
+_P = ParamSpec("_P")
 _R = TypeVar("_R")
 
 
-_P = ParamSpec("_P")
-
-
-def require_version(minver: str = "0.0.0", maxver: str = "4.0.0") -> Callable:
+def require_version(
+    minver: str = "0.0.0", maxver: str = "4.0.0"
+) -> Callable[[Callable[_P, _R]], Callable[_P, _R | None]]:
     """Compare version of python interpreter to the given one and skips the test if older."""
 
     def parse(python_version: str) -> tuple[int, ...]:
@@ -64,7 +60,7 @@ def get_name_node(start_from: nodes.NodeNG, name: str, index: int = 0) -> nodes.
 
 
 @contextlib.contextmanager
-def enable_warning(warning: type[Warning]) -> Generator[None]:
+def enable_warning(warning: type[Warning]) -> Iterator[None]:
     warnings.simplefilter("always", warning)
     try:
         yield

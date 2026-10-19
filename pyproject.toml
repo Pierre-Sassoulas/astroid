@@ -188,7 +188,6 @@ module = [
   "astroid.protocols",
   "astroid.raw_building",
   "astroid.rebuilder",
-  "astroid.test_utils",
 ]
 ignore_errors = true
 
