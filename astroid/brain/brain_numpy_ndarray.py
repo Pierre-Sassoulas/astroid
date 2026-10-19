@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Iterator
 from functools import cache
 
 from astroid import nodes
@@ -17,9 +18,12 @@ from astroid.builder import _extract_constant_node
 from astroid.context import InferenceContext
 from astroid.inference_tip import inference_tip
 from astroid.manager import AstroidManager
+from astroid.typing import InferenceResult
 
 
-def infer_numpy_ndarray(node, context: InferenceContext | None = None):
+def infer_numpy_ndarray(
+    node: nodes.Attribute, context: InferenceContext | None = None
+) -> Iterator[InferenceResult]:
     return _numpy_ndarray_class().infer(context=context)
 
 
