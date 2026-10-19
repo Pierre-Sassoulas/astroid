@@ -847,7 +847,7 @@ class ListComp(ComprehensionScope):
         yield from self.generators
 
 
-def _infer_decorator_callchain(node):
+def _infer_decorator_callchain(node: InferenceResult) -> str | None:
     """Detect decorator call chaining and see if the end result is a
     static or a classmethod.
     """
@@ -1311,6 +1311,8 @@ class FunctionDef(
         Possible values are: method, function, staticmethod, classmethod.
         """
         for decorator in self.extra_decorators:
+            # extra_decorators only keeps calls of a name
+            assert isinstance(decorator.func, node_classes.Name)
             if decorator.func.name in BUILTIN_DESCRIPTORS:
                 return decorator.func.name
 
@@ -1463,7 +1465,9 @@ class FunctionDef(
         """
         return self.type in {"method", "classmethod"}
 
-    def is_abstract(self, pass_is_abstract=True, any_raise_is_abstract=False) -> bool:
+    def is_abstract(
+        self, pass_is_abstract: bool = True, any_raise_is_abstract: bool = False
+    ) -> bool:
         """Check if the method is abstract.
 
         A method is considered abstract if any of the following is true:
@@ -2306,7 +2310,7 @@ class ClassDef(
         :raises AttributeInferenceError: If no attribute with this name
             can be found in this class or parent classes.
         """
-        result = []
+        result: list[InferenceResult] = []
         if name in self.locals:
             result = self.locals[name]
         else:
