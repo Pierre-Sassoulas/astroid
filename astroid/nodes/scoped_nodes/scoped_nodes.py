@@ -564,13 +564,14 @@ class Module(LocalsDictNodeNG):
         except KeyError:
             return default
 
+        if not isinstance(all_values, node_classes.AssignName):
+            # not an assignment node, e.g. ``from mod import __all__``
+            # XXX infer?
+            return default
+
         try:
             explicit = next(all_values.assigned_stmts())
         except (InferenceError, StopIteration):
-            return default
-        except AttributeError:
-            # not an assignment node
-            # XXX infer?
             return default
 
         # Try our best to detect the exported name.
@@ -2696,25 +2697,22 @@ class ClassDef(
         new_context = bind_context_to_node(context, self)
         new_context.callcontext = CallContext(args=[index], callee=method)
 
-        try:
-            return next(method.infer_call_result(self, new_context), util.Uninferable)
-        except AttributeError as exc:
+        if not isinstance(method, (bases.Proxy, ClassDef, FunctionDef, Lambda)):
             # Starting with python3.9, builtin types list, dict etc...
             # are subscriptable thanks to __class_getitem___ classmethod.
-            # However in such case the method is bound to an EmptyNode and
-            # EmptyNode doesn't have infer_call_result method yielding to
-            # AttributeError
+            # However in such case the method is bound to an EmptyNode,
+            # which cannot be called.
             if (
                 isinstance(method, node_classes.EmptyNode)
                 and self.pytype() == "builtins.type"
             ):
                 return self
-            # ``__class_getitem__`` may resolve to a non-callable node (e.g. an
-            # ``AssignName`` or an ``Import``), which has no
-            # ``infer_call_result`` method.
-            if not method.callable():
-                raise AstroidTypeError(node=self, context=context) from exc
-            raise
+            # ``__class_getitem__`` may also resolve to a node which cannot be
+            # called, e.g. an ``AssignName`` or an ``Import``.
+            raise AstroidTypeError(node=self, context=context)
+
+        try:
+            return next(method.infer_call_result(self, new_context), util.Uninferable)
         except InferenceError:
             return util.Uninferable
 
@@ -2820,6 +2818,8 @@ class ClassDef(
         self,
     ) -> Generator[node_classes.Const, None, Sequence[InferenceResult] | None]:
         """Return an iterator with the inferred slots."""
+        from astroid import objects  # pylint: disable=import-outside-toplevel
+
         if "__slots__" not in self.locals:
             return None
         try:
@@ -2855,8 +2855,6 @@ class ClassDef(
                 values = [item[0] for item in slots.items]
             else:
                 values = slots.itered()
-            if isinstance(values, util.UninferableBase):
-                continue
             if not values:
                 # Stop the iteration, because the class
                 # has an empty list of slots.
