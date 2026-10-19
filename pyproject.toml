@@ -245,7 +245,6 @@ exclude = [
   "astroid/exceptions.py",
   "astroid/filter_statements.py",
   "astroid/helpers.py",
-  "astroid/interpreter/_import/spec.py",
   "astroid/interpreter/_import/util.py",
   "astroid/interpreter/objectmodel.py",
   "astroid/manager.py",
