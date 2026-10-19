@@ -432,3 +432,12 @@ def test_typing_namedtuple_unresolved_factory_keeps_fields(factory) -> None:
     assert inferred.name == "Client"
     assert list(inferred.instance_attrs) == ["value"]
     assert inferred.getattr("_replace")
+
+
+
+def test_namedtuple_with_field_name_that_is_not_a_constant() -> None:
+    node = builder.extract_node("""
+    from collections import namedtuple
+    namedtuple("Point", [(int, 1)]) #@
+    """)
+    assert next(node.infer()) is util.Uninferable
