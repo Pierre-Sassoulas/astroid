@@ -12,7 +12,7 @@ from collections.abc import Callable, Iterable, Iterator
 from functools import lru_cache, partial
 from typing import TYPE_CHECKING, NoReturn, Protocol, TypeGuard, cast
 
-from astroid import arguments, helpers, nodes, objects, util
+from astroid import arguments, bases, helpers, nodes, objects, util
 from astroid.bases import Instance
 from astroid.builder import AstroidBuilder
 from astroid.context import InferenceContext
@@ -736,7 +736,7 @@ def infer_property(
     prop_func.postinit(
         body=[],
         args=inferred.args,
-        doc_node=getattr(inferred, "doc_node", None),
+        doc_node=inferred.doc_node if isinstance(inferred, nodes.FunctionDef) else None,
     )
     return prop_func
 
