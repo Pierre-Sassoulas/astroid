@@ -174,7 +174,6 @@ module = [
   "astroid.constraint",
   "astroid.filter_statements",
   "astroid.helpers",
-  "astroid.inference_tip",
   "astroid.interpreter.objectmodel",
   "astroid.manager",
   "astroid.nodes",
