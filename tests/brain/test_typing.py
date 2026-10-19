@@ -5,9 +5,13 @@
 import pytest
 
 from astroid import bases, builder, nodes, util
+from astroid.brain.brain_typing import (
+    infer_typing_attr,
+    infer_typing_typevar_or_newtype,
+)
 from astroid.const import PY312_PLUS, PY314_PLUS
 from astroid.context import InferenceContext
-from astroid.exceptions import AttributeInferenceError
+from astroid.exceptions import AttributeInferenceError, UseInferenceDefault
 
 
 def test_infer_typevar() -> None:
@@ -125,6 +129,33 @@ def test_type_alias_evaluate_value() -> None:
     else:
         with pytest.raises(AttributeInferenceError):
             instance.getattr("evaluate_value")
+
+
+@pytest.mark.parametrize(
+    "code",
+    [
+        "from unknown_module import TypeVar",
+        "def TypeVar(name): ...",
+    ],
+)
+def test_typevar_not_from_typing(code: str) -> None:
+    """A TypeVar() call is left to normal inference unless TypeVar is typing's."""
+    call_node = builder.extract_node(f"""
+    {code}
+    TypeVar('T')  #@
+    """)
+    with pytest.raises(UseInferenceDefault):
+        next(infer_typing_typevar_or_newtype(call_node))
+
+
+def test_uninferable_subscript_is_not_typing() -> None:
+    """A subscript of an uninferable name is left to normal inference."""
+    subscript = builder.extract_node("""
+    from unknown_module import List
+    List[int]  #@
+    """)
+    with pytest.raises(UseInferenceDefault):
+        next(infer_typing_attr(subscript))
 
 
 class TestTypingAlias:
