@@ -4179,7 +4179,7 @@ class TypeAlias(_base_nodes.AssignTypeNode, _base_nodes.Statement):
                 InferenceContext | None,
                 None,
             ],
-            Generator[NodeNG],
+            Generator[InferenceResult],
         ]
     ] = protocols.type_alias_assigned_stmts
 
