@@ -235,7 +235,7 @@ def _infer_slice(
 def _container_getitem(
     instance: List | Tuple,
     elts: list[SuccessfulInferenceResult],
-    index: NodeNG,
+    index: SuccessfulInferenceResult,
     context: InferenceContext | None = None,
 ) -> SuccessfulInferenceResult:
     """Get a slice or an item, using the given *index*, for the given sequence."""
