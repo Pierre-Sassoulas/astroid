@@ -7,9 +7,9 @@ from __future__ import annotations
 import pathlib
 import sys
 from functools import lru_cache
-from importlib._bootstrap_external import _NamespacePath  # type: ignore[attr-defined]
-from importlib.machinery import NamespaceLoader
+from importlib.machinery import ModuleSpec, NamespaceLoader
 from importlib.util import _find_spec_from_path  # type: ignore[attr-defined]
+from typing import cast
 
 from astroid.const import IS_PYPY
 
@@ -37,13 +37,13 @@ def is_namespace(modname: str, path: str | None = None) -> bool:
     if modname.partition(".")[0] == "distutils":
         return False
 
-    found_spec = None
+    found_spec: ModuleSpec | None = None
 
     # find_spec() attempts to import parent packages when given dotted paths.
     # That's unacceptable here, so we fallback to _find_spec_from_path(), which does
     # not, but requires instead that each single parent ('astroid', 'nodes', etc.)
     # be specced from left to right.
-    processed_components = []
+    processed_components: list[str] = []
     last_submodule_search_locations: list[str] | _NamespacePath | None = (
         None if path is None else [path]
     )
@@ -53,8 +53,12 @@ def is_namespace(modname: str, path: str | None = None) -> bool:
         try:
             # Both the modname and the path are built iteratively, with the
             # path (e.g. ['a', 'a/b', 'a/b/c']) lagging the modname by one
-            found_spec = _find_spec_from_path(
-                working_modname, path=last_submodule_search_locations
+            # The private helper is missing from typeshed
+            found_spec = cast(
+                "ModuleSpec | None",
+                _find_spec_from_path(
+                    working_modname, path=last_submodule_search_locations
+                ),
             )
         except AttributeError:
             return False
