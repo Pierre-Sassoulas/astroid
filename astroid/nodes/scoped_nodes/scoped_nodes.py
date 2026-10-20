@@ -1551,12 +1551,10 @@ class FunctionDef(
                     inferred = next(node.infer())
                 except (InferenceError, StopIteration):
                     continue
-                if not isinstance(
-                    inferred, util.UninferableBase
-                ) and _inferred_qname(inferred) in {
-                    "abc.abstractproperty",
-                    "abc.abstractmethod",
-                }:
+                if not isinstance(inferred, util.UninferableBase) and (
+                    _inferred_qname(inferred)
+                    in {"abc.abstractproperty", "abc.abstractmethod"}
+                ):
                     return True
 
         for child_node in self.body:
