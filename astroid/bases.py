@@ -359,7 +359,10 @@ class BaseInstance(Proxy):
         inferred = False
 
         for node in self._proxied.igetattr("__call__", context):
-            if isinstance(node, UninferableBase) or not node.callable():
+            if (
+                not isinstance(node, (Proxy, nodes.ClassDef, nodes.Lambda))
+                or not node.callable()
+            ):
                 continue
             if isinstance(node, BaseInstance) and node._proxied is self._proxied:
                 inferred = True
