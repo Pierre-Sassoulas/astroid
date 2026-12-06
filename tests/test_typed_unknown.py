@@ -122,6 +122,13 @@ def test_comparison(code: str, expected: str) -> None:
         ("float(text).hex()", "some str"),
         ("len(text)", "some int"),
         ("len(list(text))", "some int"),
+        ("str(text)", "some str"),
+        ("str()", "''"),
+        ("str(text).strip()", "some str"),
+        ("str(text) + 'apple'", "some str"),
+        ("'kiwi'.find('z')", "some int"),
+        ("'kiwi'.encode()", "some bytes"),
+        ("b'kiwi'.upper()", "some bytes"),
     ],
 )
 def test_call_result(code: str, expected: str) -> None:

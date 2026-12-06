@@ -104,6 +104,11 @@ def partialmethod(func, arg):
 class InferenceTest(resources.SysPathSetup, unittest.TestCase):
     # additional assertInfer* method for builtin types
 
+    def assertInferTypedUnknown(self, node: nodes.Call, qname: str) -> None:
+        inferred = next(node.infer())
+        self.assertIs(type(inferred), Instance)
+        self.assertEqual(inferred.qname(), qname)
+
     def assertInferConst(self, node: nodes.Call, expected: str) -> None:
         inferred = next(node.infer())
         self.assertIsInstance(inferred, nodes.Const)
@@ -2532,11 +2537,11 @@ class InferenceTest(resources.SysPathSetup, unittest.TestCase):
         ' '.format('a') #@
         """
         ast = extract_node(code, __name__)
-        self.assertInferConst(ast[0], "")
-        for i in range(1, 14):
-            self.assertInferConst(ast[i], "")
+        # The value is unknown, but the type is known.
+        for i in range(14):
+            self.assertInferTypedUnknown(ast[i], "builtins.str")
         for i in range(14, 17):
-            self.assertInferConst(ast[i], 0)
+            self.assertInferTypedUnknown(ast[i], "builtins.int")
         self.assertInferConst(ast[17], " ")
 
     def test_unicode_methods(self) -> None:
@@ -2563,11 +2568,11 @@ class InferenceTest(resources.SysPathSetup, unittest.TestCase):
         u' '.format('a') #@
         """
         ast = extract_node(code, __name__)
-        self.assertInferConst(ast[0], "")
-        for i in range(1, 14):
-            self.assertInferConst(ast[i], "")
+        # The value is unknown, but the type is known.
+        for i in range(14):
+            self.assertInferTypedUnknown(ast[i], "builtins.str")
         for i in range(14, 17):
-            self.assertInferConst(ast[i], 0)
+            self.assertInferTypedUnknown(ast[i], "builtins.int")
         self.assertInferConst(ast[17], " ")
 
     def test_scope_lookup_same_attributes(self) -> None:

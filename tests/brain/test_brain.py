@@ -1575,15 +1575,21 @@ class TestLenBuiltinInference:
 
 
 def test_infer_str() -> None:
+    node = astroid.extract_node("""
+    str('a') #@
+    """)
+    assert isinstance(next(node.infer()), nodes.Const)
+
+    # A str whose value is unknown.
     ast_nodes = astroid.extract_node("""
     str(s) #@
-    str('a') #@
     str(some_object()) #@
     str(7**10000) #@
     """)
     for node in ast_nodes:
         inferred = next(node.infer())
-        assert isinstance(inferred, nodes.Const)
+        assert type(inferred) is astroid.Instance
+        assert inferred.qname() == "builtins.str"
 
     node = astroid.extract_node("""
     str(s='') #@
@@ -1605,8 +1611,6 @@ def test_infer_str_const() -> None:
     str(...) #@
     str(2 + 2) #@
     str() #@
-    str(int) #@
-    str(2 if unknown() else 3) #@
     """)
 
     inferred = list(node.inferred()[0].value for node in ast_nodes)
@@ -1620,8 +1624,14 @@ def test_infer_str_const() -> None:
     assert inferred[7] == "Ellipsis"
     assert inferred[8] == "4"
     assert inferred[9] == ""
-    assert inferred[10] == ""
-    assert inferred[11] == ""
+
+
+@pytest.mark.parametrize("code", ["str(int)", "str(2 if unknown() else 3)"])
+def test_infer_str_unknown_value(code: str) -> None:
+    inferred = astroid.extract_node(code).inferred()
+    assert len(inferred) == 1
+    assert type(inferred[0]) is astroid.Instance
+    assert inferred[0].qname() == "builtins.str"
 
 
 def test_infer_str_does_not_run_user_str() -> None:
@@ -1634,11 +1644,11 @@ def test_infer_str_does_not_run_user_str() -> None:
     str(StrWillFail()) #@
     """)
     # The argument infers to an Instance, not a nodes.Const, so infer_str
-    # returns the empty-string fallback without ever calling __str__.
+    # returns a str whose value is unknown without ever calling __str__.
     inferred = node.inferred()
     assert len(inferred) == 1
-    assert isinstance(inferred[0], nodes.Const)
-    assert inferred[0].value == ""
+    assert type(inferred[0]) is astroid.Instance
+    assert inferred[0].qname() == "builtins.str"
 
 
 def test_infer_int() -> None:
@@ -2148,18 +2158,18 @@ def test_crypt_brain() -> None:
 
 
 @pytest.mark.parametrize(
-    "code,expected_class,expected_value",
+    "code,expected_qname",
     [
-        ("'hey'.encode()", nodes.Const, b""),
-        ("b'hey'.decode()", nodes.Const, ""),
-        ("'hey'.encode().decode()", nodes.Const, ""),
+        ("'hey'.encode()", "builtins.bytes"),
+        ("b'hey'.decode()", "builtins.str"),
+        ("'hey'.encode().decode()", "builtins.str"),
     ],
 )
-def test_str_and_bytes(code, expected_class, expected_value):
+def test_str_and_bytes(code, expected_qname):
     node = astroid.extract_node(code)
     inferred = next(node.infer())
-    assert isinstance(inferred, expected_class)
-    assert inferred.value == expected_value
+    assert type(inferred) is astroid.Instance
+    assert inferred.qname() == expected_qname
 
 
 def test_no_recursionerror_on_self_referential_length_check() -> None:

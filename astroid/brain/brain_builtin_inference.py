@@ -76,90 +76,54 @@ def _get_bounded_formatter():
     return _BoundedFormatter()
 
 
+# The methods give an instance of the annotated type: a value whose type is
+# known but not its value.
 STR_CLASS = """
 class whatever(object):
-    def join(self, iterable):
-        return {rvalue}
-    def replace(self, old, new, count=None):
-        return {rvalue}
-    def format(self, *args, **kwargs):
-        return {rvalue}
-    def encode(self, encoding='ascii', errors=None):
-        return b''
-    def decode(self, encoding='ascii', errors=None):
-        return u''
-    def capitalize(self):
-        return {rvalue}
-    def title(self):
-        return {rvalue}
-    def lower(self):
-        return {rvalue}
-    def upper(self):
-        return {rvalue}
-    def swapcase(self):
-        return {rvalue}
-    def index(self, sub, start=None, end=None):
-        return 0
-    def find(self, sub, start=None, end=None):
-        return 0
-    def count(self, sub, start=None, end=None):
-        return 0
-    def strip(self, chars=None):
-        return {rvalue}
-    def lstrip(self, chars=None):
-        return {rvalue}
-    def rstrip(self, chars=None):
-        return {rvalue}
-    def rjust(self, width, fillchar=None):
-        return {rvalue}
-    def center(self, width, fillchar=None):
-        return {rvalue}
-    def ljust(self, width, fillchar=None):
-        return {rvalue}
+    def join(self, iterable) -> {rtype}: ...
+    def replace(self, old, new, count=None) -> {rtype}: ...
+    def format(self, *args, **kwargs) -> {rtype}: ...
+    def encode(self, encoding='ascii', errors=None) -> bytes: ...
+    def decode(self, encoding='ascii', errors=None) -> str: ...
+    def capitalize(self) -> {rtype}: ...
+    def title(self) -> {rtype}: ...
+    def lower(self) -> {rtype}: ...
+    def upper(self) -> {rtype}: ...
+    def swapcase(self) -> {rtype}: ...
+    def index(self, sub, start=None, end=None) -> int: ...
+    def find(self, sub, start=None, end=None) -> int: ...
+    def count(self, sub, start=None, end=None) -> int: ...
+    def strip(self, chars=None) -> {rtype}: ...
+    def lstrip(self, chars=None) -> {rtype}: ...
+    def rstrip(self, chars=None) -> {rtype}: ...
+    def rjust(self, width, fillchar=None) -> {rtype}: ...
+    def center(self, width, fillchar=None) -> {rtype}: ...
+    def ljust(self, width, fillchar=None) -> {rtype}: ...
 """
 
 
 BYTES_CLASS = """
 class whatever(object):
-    def join(self, iterable):
-        return {rvalue}
-    def replace(self, old, new, count=None):
-        return {rvalue}
-    def decode(self, encoding='ascii', errors=None):
-        return u''
-    def capitalize(self):
-        return {rvalue}
-    def title(self):
-        return {rvalue}
-    def lower(self):
-        return {rvalue}
-    def upper(self):
-        return {rvalue}
-    def swapcase(self):
-        return {rvalue}
-    def index(self, sub, start=None, end=None):
-        return 0
-    def find(self, sub, start=None, end=None):
-        return 0
-    def count(self, sub, start=None, end=None):
-        return 0
-    def strip(self, chars=None):
-        return {rvalue}
-    def lstrip(self, chars=None):
-        return {rvalue}
-    def rstrip(self, chars=None):
-        return {rvalue}
-    def rjust(self, width, fillchar=None):
-        return {rvalue}
-    def center(self, width, fillchar=None):
-        return {rvalue}
-    def ljust(self, width, fillchar=None):
-        return {rvalue}
+    def join(self, iterable) -> {rtype}: ...
+    def replace(self, old, new, count=None) -> {rtype}: ...
+    def decode(self, encoding='ascii', errors=None) -> str: ...
+    def capitalize(self) -> {rtype}: ...
+    def title(self) -> {rtype}: ...
+    def lower(self) -> {rtype}: ...
+    def upper(self) -> {rtype}: ...
+    def swapcase(self) -> {rtype}: ...
+    def index(self, sub, start=None, end=None) -> int: ...
+    def find(self, sub, start=None, end=None) -> int: ...
+    def count(self, sub, start=None, end=None) -> int: ...
+    def strip(self, chars=None) -> {rtype}: ...
+    def lstrip(self, chars=None) -> {rtype}: ...
+    def rstrip(self, chars=None) -> {rtype}: ...
+    def rjust(self, width, fillchar=None) -> {rtype}: ...
+    def center(self, width, fillchar=None) -> {rtype}: ...
+    def ljust(self, width, fillchar=None) -> {rtype}: ...
 """
 
 
-# The methods give an instance of the annotated type: a value whose type is
-# known but not its value.
 INT_CLASS = """
 class whatever(object):
     def bit_length(self) -> int: ...
@@ -181,9 +145,9 @@ def _use_default() -> NoReturn:  # pragma: no cover
     raise UseInferenceDefault()
 
 
-def _extend_builtin_class(class_node, code, rvalue=""):
+def _extend_builtin_class(class_node, code, rtype=""):
     """Replace methods of a builtin class by those of the class in ``code``."""
-    code = code.format(rvalue=rvalue)
+    code = code.format(rtype=rtype)
     fake = AstroidBuilder(AstroidManager()).string_build(code)["whatever"]
     for method in fake.mymethods():
         method.parent = class_node
@@ -205,8 +169,8 @@ def on_bootstrap():
     """Called by astroid_bootstrapping()."""
     _extend_builtins(
         {
-            "bytes": partial(_extend_builtin_class, code=BYTES_CLASS, rvalue="b''"),
-            "str": partial(_extend_builtin_class, code=STR_CLASS, rvalue="''"),
+            "bytes": partial(_extend_builtin_class, code=BYTES_CLASS, rtype="bytes"),
+            "str": partial(_extend_builtin_class, code=STR_CLASS, rtype="str"),
             "int": partial(_extend_builtin_class, code=INT_CLASS),
             "float": partial(_extend_builtin_class, code=FLOAT_CLASS),
         }
@@ -934,22 +898,26 @@ def infer_len(
         return AstroidManager().builtins_module["int"].instantiate_class()
 
 
-def infer_str(node: nodes.Call, context: InferenceContext | None = None) -> nodes.Const:
+def infer_str(
+    node: nodes.Call, context: InferenceContext | None = None
+) -> nodes.Const | Instance:
     """Infer str() calls.
 
     :param node: str() call to infer
     :param context: node context
     :returns:
-        a Const containing a stringified value of str() call if possible, else an empty string
+        a Const containing a stringified value of str() call if possible, else an
+        instance of str
     """
     call = arguments.CallSite.from_call(node, context=context)
     if call.keyword_arguments:
         raise UseInferenceDefault("TypeError: str() must take no keyword arguments")
 
-    fallback = nodes.Const("")
-
     if not call.positional_arguments:
-        return fallback
+        return nodes.Const("")
+
+    # A str whose value is unknown.
+    fallback = AstroidManager().builtins_module["str"].instantiate_class()
 
     # Accept only if all inferred values resolve to the same string
     candidates: set[str] = set()
