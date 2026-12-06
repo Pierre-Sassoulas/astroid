@@ -15,8 +15,11 @@ from astroid.typing import InferenceResult, SuccessfulInferenceResult
 if TYPE_CHECKING:
     from astroid import constraint, nodes
 
+_BoundNames = tuple[tuple["nodes.AssignName", InferenceResult], ...]
+
 _InferenceCache = dict[
-    tuple["nodes.NodeNG", str | None, str | None, str | None], Sequence["nodes.NodeNG"]
+    tuple["nodes.NodeNG", str | None, str | None, str | None, _BoundNames],
+    Sequence["nodes.NodeNG"],
 ]
 
 _INFERENCE_CACHE: _InferenceCache = {}
@@ -35,6 +38,7 @@ class InferenceContext:
 
     __slots__ = (
         "_nodes_inferred",
+        "bound_names",
         "boundnode",
         "callcontext",
         "constraints",
@@ -80,6 +84,16 @@ class InferenceContext:
         self.constraints: dict[str, dict[nodes.NodeNG, set[constraint.Constraint]]] = {}
         """The constraints on nodes."""
 
+        self.bound_names: _BoundNames = ()
+        """Names bound to a single value while inferring one comprehension item.
+
+        e.g. while inferring the item ``fruit.upper()`` of
+        ``[fruit.upper() for fruit in ["apple", "banana"]]`` for its first
+        value, the ``fruit`` target is bound to ``"apple"``.
+        It is part of the inference cache key, so each item gets its own
+        results.
+        """
+
     @property
     def nodes_inferred(self) -> int:
         """
@@ -93,6 +107,13 @@ class InferenceContext:
     @nodes_inferred.setter
     def nodes_inferred(self, value: int) -> None:
         self._nodes_inferred[0] = value
+
+    def reset_nodes_inferred(self) -> None:
+        """Give this context, and the clones made from it, a budget of its own.
+
+        The context it was cloned from keeps its own count.
+        """
+        self._nodes_inferred = [0]
 
     @property
     def inferred(self) -> _InferenceCache:
@@ -137,6 +158,7 @@ class InferenceContext:
         clone.boundnode = self.boundnode
         clone.extra_context = self.extra_context
         clone.constraints = self.constraints.copy()
+        clone.bound_names = self.bound_names
         return clone
 
     @contextlib.contextmanager

@@ -145,7 +145,13 @@ class NodeNG:
             except UseInferenceDefault:
                 pass
 
-        key = (self, context.lookupname, context.callcontext, context.boundnode)
+        key = (
+            self,
+            context.lookupname,
+            context.callcontext,
+            context.boundnode,
+            context.bound_names,
+        )
         if key in context.inferred:
             yield from context.inferred[key]
             return

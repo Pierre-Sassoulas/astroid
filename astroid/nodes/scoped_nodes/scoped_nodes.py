@@ -18,7 +18,7 @@ from functools import cached_property, lru_cache
 from typing import TYPE_CHECKING, ClassVar, Literal, NoReturn, Self
 
 from astroid import bases, protocols, util
-from astroid.const import PY314_PLUS
+from astroid.const import PY314_PLUS, Context
 from astroid.context import (
     CallContext,
     InferenceContext,
@@ -846,9 +846,70 @@ class ListComp(ComprehensionScope):
 
     def _infer(
         self, context: InferenceContext | None = None
-    ) -> Generator[bases.Instance]:
-        """A list comprehension builds a ``list``, whose items are not inferred."""
-        yield builtin_lookup("list")[1][0].instantiate_class()
+    ) -> Generator[node_classes.List | bases.Instance]:
+        """A list comprehension builds a ``list``.
+
+        Its items are inferred in simple cases only. Otherwise, the result is
+        a ``list`` whose items are unknown.
+        """
+        items = self._infer_items(context)
+        if items is None:
+            yield builtin_lookup("list")[1][0].instantiate_class()
+        else:
+            yield items
+
+    def _infer_items(
+        self, context: InferenceContext | None
+    ) -> node_classes.List | None:
+        """Build the list made by the comprehension, item by item.
+
+        Only one ``for`` with a single name and no ``if`` is supported, over a
+        ``list`` or ``tuple`` whose items are all known. Each item of the result
+        must infer to a single value. Return None in any other case.
+        """
+        if len(self.generators) != 1:
+            return None
+        (generator,) = self.generators
+        if (
+            generator.is_async
+            or generator.ifs
+            or not isinstance(generator.target, node_classes.AssignName)
+        ):
+            return None
+        iterable = util.safe_infer(generator.iter, context)
+        if not isinstance(iterable, (node_classes.List, node_classes.Tuple)):
+            return None
+        items_context = copy_context(context)
+        if not items_context.bound_names:
+            # The items get their own inference budget, so that a large
+            # comprehension does not use up the budget of the caller. Nested
+            # comprehensions share it. When it runs out, an item infers to
+            # Uninferable and the items are not inferred.
+            items_context.reset_nodes_inferred()
+        items: list[NodeNG] = []
+        for element in iterable.elts:
+            value = util.safe_infer(element, items_context)
+            if value is None or isinstance(value, util.UninferableBase):
+                return None
+            item_context = copy_context(items_context)
+            item_context.bound_names = (
+                *item_context.bound_names,
+                (generator.target, value),
+            )
+            item = util.safe_infer(self.elt, item_context)
+            if item is None or isinstance(item, util.UninferableBase):
+                return None
+            items.append(node_classes.EvaluatedObject(original=self.elt, value=item))
+        result = node_classes.List(
+            ctx=Context.Load,
+            lineno=self.lineno,
+            col_offset=self.col_offset,
+            parent=self.parent,
+            end_lineno=self.end_lineno,
+            end_col_offset=self.end_col_offset,
+        )
+        result.postinit(items)
+        return result
 
 
 def _infer_decorator_callchain(node):

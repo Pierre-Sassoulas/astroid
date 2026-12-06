@@ -443,6 +443,12 @@ class AssignName(
         if isinstance(self.parent, AugAssign):
             return self.parent.infer(context)
 
+        # ``path_wrapper`` always gives a context
+        assert context is not None
+        for name, value in context.bound_names:
+            if name is self:
+                return iter((value,))
+
         stmts = list(self.assigned_stmts(context=context))
         return _infer_stmts(stmts, context)
 

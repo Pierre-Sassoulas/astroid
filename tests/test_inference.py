@@ -4698,7 +4698,7 @@ class InferenceTest(resources.SysPathSetup, unittest.TestCase):
 
     def test_list_comprehension_through_name(self) -> None:
         node = extract_node("""
-        fruits = [fruit.upper() for fruit in ["apple", "banana"]]
+        fruits = [fruit.upper() for fruit in basket]
         fruits  #@
         """)
         inferred = node.inferred()
@@ -4717,6 +4717,103 @@ class InferenceTest(resources.SysPathSetup, unittest.TestCase):
         assert isinstance(node, nodes.ListComp)
         subscript = node.generators[0].ifs[0]
         assert subscript.inferred() == [util.Uninferable]
+
+
+def _infer_list_items(code: str) -> list[Any]:
+    """Infer a list comprehension and return the values of its items."""
+    inferred = extract_node(code).inferred()
+    assert len(inferred) == 1
+    assert isinstance(inferred[0], nodes.List)
+    values = []
+    for item in inferred[0].elts:
+        value = item.inferred()
+        assert len(value) == 1
+        assert isinstance(value[0], nodes.Const)
+        values.append(value[0].value)
+    return values
+
+
+@pytest.mark.parametrize(
+    "code, expected",
+    [
+        pytest.param("[x + 1 for x in [1, 2, 3]]", [2, 3, 4], id="list"),
+        pytest.param("[len(x) for x in ('ab', 'c')]", [2, 1], id="tuple"),
+        pytest.param("[x for x in []]", [], id="empty"),
+        pytest.param(
+            "apples = 3\n[x + apples for x in [1, 2]]  #@", [4, 5], id="other name"
+        ),
+        pytest.param(
+            """
+            def add(number):
+                return [x + number for x in [1, 2]]
+            add(10)  #@
+            """,
+            [11, 12],
+            id="function argument",
+        ),
+        pytest.param(
+            "[[y + x for y in [1]][0] for x in [10, 20]]",
+            [11, 21],
+            id="nested",
+        ),
+    ],
+)
+def test_list_comprehension_items(code: str, expected: list[Any]) -> None:
+    assert _infer_list_items(code) == expected
+
+
+def test_list_comprehension_item_subscript() -> None:
+    node = extract_node("""
+    fruits = [fruit.upper() for fruit in ["apple", "banana"]]
+    fruits[1].lower  #@
+    """)
+    inferred = node.inferred()
+    assert len(inferred) == 1
+    assert isinstance(inferred[0], BoundMethod)
+    assert inferred[0].name == "lower"
+
+
+@pytest.mark.parametrize(
+    "code",
+    [
+        pytest.param("[x for x in [1, 2] if x]", id="if"),
+        pytest.param("[x + y for x in [1] for y in [2]]", id="two fors"),
+        pytest.param("[a for a, b in [(1, 2)]]", id="unpacking"),
+        pytest.param(
+            """
+            async def eat(fruits):
+                return [x async for x in fruits]  #@
+            """,
+            id="async",
+        ),
+        pytest.param("[x for x in basket]", id="unknown iterable"),
+        pytest.param("[x for x in 'apple']", id="string"),
+        pytest.param("[x for x in [basket]]", id="unknown item"),
+        pytest.param("[cherry(x) for x in [1]]", id="unknown result"),
+        pytest.param(f"[x + 1 for x in {list(range(100))}]", id="budget"),
+    ],
+)
+def test_list_comprehension_items_not_inferred(code: str) -> None:
+    """When the items cannot be inferred, the result is still a ``list``."""
+    node = extract_node(code)
+    if isinstance(node, nodes.Return):
+        node = node.value
+    inferred = node.inferred()
+    assert len(inferred) == 1
+    assert not isinstance(inferred[0], nodes.List)
+    assert isinstance(inferred[0], Instance)
+    assert inferred[0].pytype() == "builtins.list"
+
+
+def test_list_comprehension_items_keep_caller_budget() -> None:
+    """Inferring the items does not use the inference budget of the caller."""
+    node = extract_node(f"[x + 1 for x in {list(range(20))}]")
+    context = InferenceContext()
+    inferred = list(node.infer(context))
+    assert len(inferred) == 1
+    assert isinstance(inferred[0], nodes.List)
+    assert len(inferred[0].elts) == 20
+    assert context.nodes_inferred < 5
 
 
 class GetattrTest(unittest.TestCase):
