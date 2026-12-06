@@ -14,7 +14,13 @@ import pytest
 
 from astroid import builder, nodes
 from astroid.bases import Instance
-from astroid.constraint import _CompoundConstraint, constraint_applies
+from astroid.constraint import (
+    PathCondition,
+    _CompoundConstraint,
+    condition_may_change,
+    constraint_applies,
+    get_path_conditions,
+)
 from astroid.context import _invalidate_cache
 from astroid.nodes._base_nodes import LookupMixIn
 from astroid.util import Uninferable
@@ -2551,3 +2557,287 @@ def test_guards_cache_does_not_keep_trees_alive() -> None:
     LookupMixIn.lookup.cache_clear()  # pylint: disable=no-member
     gc.collect()
     assert tree() is None
+
+
+def _path_conditions(code: str) -> list[tuple[str, bool]]:
+    node = builder.extract_node(code)
+    return [(c.test.as_string(), c.holds) for c in get_path_conditions(node)]
+
+
+@pytest.mark.parametrize(
+    ("code", "expected"),
+    (
+        pytest.param(
+            """
+            def f(a, b, c):
+                if a:
+                    if not b:
+                        pass
+                    else:
+                        c  #@
+            """,
+            [("not b", False), ("a", True)],
+            id="nested_if_else",
+        ),
+        pytest.param(
+            """
+            def f(a, b):
+                if a:
+                    pass
+                elif b:
+                    a  #@
+            """,
+            [("b", True), ("a", False)],
+            id="elif",
+        ),
+        pytest.param(
+            """
+            def f(a, b, c):
+                return __(c) if a and b else 0
+            """,
+            [("a and b", True)],
+            id="ifexp_body",
+        ),
+        pytest.param(
+            """
+            def f(a, c):
+                return 0 if a else __(c)
+            """,
+            [("a", False)],
+            id="ifexp_orelse",
+        ),
+        pytest.param(
+            """
+            def f(a, b, c):
+                return a and b and __(c)
+            """,
+            [("a", True), ("b", True)],
+            id="and_operands",
+        ),
+        pytest.param(
+            """
+            def f(a, c):
+                return a or __(c)
+            """,
+            [("a", False)],
+            id="or_operand",
+        ),
+        pytest.param(
+            """
+            def f(xs):
+                return __([x for x in xs if x > 0 if x])
+            """,
+            [],
+            id="comprehension_ifs_do_not_reach_outside",
+        ),
+        pytest.param(
+            """
+            def f(xs, a):
+                assert a is not None
+                if not xs:
+                    return
+                xs  #@
+            """,
+            [("a is not None", True), ("not xs", False)],
+            id="assert_and_exiting_if",
+        ),
+        pytest.param(
+            """
+            def f(a, b):
+                if a:
+                    b = 1
+                b  #@
+            """,
+            [],
+            id="non_exiting_if_is_not_a_guard",
+        ),
+        pytest.param(
+            """
+            def f(a, c):
+                if a:
+                    a = False
+                    c  #@
+            """,
+            [],
+            id="rebound_in_body",
+        ),
+        pytest.param(
+            """
+            def f(a, c):
+                if (a := c):
+                    c  #@
+            """,
+            [("(a := c)", True)],
+            id="walrus_in_test_is_not_a_rebinding",
+        ),
+        pytest.param(
+            """
+            def f(a, c):
+                if a:
+                    for _ in c:
+                        c  #@
+                        a = None
+            """,
+            [],
+            id="rebound_later_in_loop",
+        ),
+        pytest.param(
+            """
+            def f(obj, c):
+                if obj.size > 5:
+                    obj.size = 0
+                    c  #@
+            """,
+            [],
+            id="attribute_rebound",
+        ),
+        pytest.param(
+            """
+            def f(obj, other, c):
+                if obj.size > 5:
+                    other.size = 0
+                    c  #@
+            """,
+            [("obj.size > 5", True)],
+            id="other_attribute_assigned",
+        ),
+        pytest.param(
+            """
+            def f(a, c):
+                if a:
+                    return lambda: __(c)
+            """,
+            [],
+            id="lambda_body_runs_later",
+        ),
+        pytest.param(
+            """
+            def f(a, c):
+                if a:
+                    print(c)  #@
+            """,
+            [("a", True)],
+            id="call_holds_after_its_condition",
+        ),
+    ),
+)
+def test_get_path_conditions(code: str, expected: list[tuple[str, bool]]) -> None:
+    assert _path_conditions(code) == expected
+
+
+def test_get_path_conditions_comprehension() -> None:
+    node = builder.extract_node("""
+        def f(xs):
+            return [__(x) for x in xs if x > 0 if x]
+        """)
+    conditions = get_path_conditions(node)
+    assert [(c.test.as_string(), c.holds) for c in conditions] == [
+        ("x > 0", True),
+        ("x", True),
+    ]
+    assert all(isinstance(c.owner, nodes.Compare | nodes.Name) for c in conditions)
+
+
+def test_get_path_conditions_up_to_frame() -> None:
+    """Conditions outside the frame of the node are not collected."""
+    node = builder.extract_node("""
+        def f(a):
+            if a:
+                def g(b):
+                    if b:
+                        b  #@
+        """)
+    assert _conditions_of(get_path_conditions(node)) == [("b", True)]
+    assert _conditions_of(get_path_conditions(node, frame=node.root())) == [("b", True)]
+    module_level = builder.extract_node("""
+        if a:
+            b  #@
+        """)
+    assert [c.owner for c in get_path_conditions(module_level)] == [
+        module_level.parent.parent
+    ]
+
+
+def _conditions_of(conditions: list[PathCondition]) -> list[tuple[str, bool]]:
+    return [(c.test.as_string(), c.holds) for c in conditions]
+
+
+def test_get_path_conditions_without_position() -> None:
+    """A condition without a position, as built by a brain, may not hold."""
+    node = builder.extract_node("""
+        def f(a):
+            if a:
+                a  #@
+        """)
+    node.parent.parent.test.end_lineno = None
+    assert get_path_conditions(node) == []
+
+
+@pytest.mark.parametrize(
+    ("between", "changes"),
+    (
+        ("pass", False),
+        ("a = 0", True),
+        ("other = 0", False),
+        ("(a := 0)", True),
+        ("for _ in c:\n        c\n        a = 0", True),
+    ),
+)
+def test_condition_may_change_sibling_if(between: str, changes: bool) -> None:
+    """A condition tested in an earlier sibling if may change before node."""
+    code = f"""
+def f(a, c):
+    if a:
+        pass
+    {between}
+    c  #@
+"""
+    node = builder.extract_node(code)
+    earlier_if = node.frame().body[0]
+    assert condition_may_change(earlier_if.test, earlier_if, node) is changes
+
+
+def test_condition_may_change_walrus_target() -> None:
+    """The name bound by an assignment expression in the test is tracked."""
+    node = builder.extract_node(
+        """
+        def f(get):
+            if flag := get():
+                pass
+            flag = None
+            flag  #@
+        """
+    )
+    earlier_if = node.frame().body[0]
+    assert condition_may_change(earlier_if.test, earlier_if, node)
+
+
+def test_get_path_conditions_not_still_holding() -> None:
+    """Without still_holding, a condition whose names change afterwards stays."""
+    node = builder.extract_node(
+        """
+        def f(a, c):
+            if a:
+                a = None
+                c  #@
+        """
+    )
+    assert get_path_conditions(node) == []
+    (condition,) = get_path_conditions(node, still_holding=False)
+    assert condition.test.as_string() == "a"
+    assert condition_may_change(condition.test, condition.owner, node)
+
+
+def test_condition_may_change_inside_node() -> None:
+    """An assignment expression inside node runs before node is done."""
+    second_test = builder.extract_node(
+        """
+        def f(a, b):
+            if a:
+                pass
+            if (a := b) and a:  #@
+                pass
+        """
+    ).test
+    earlier_if = second_test.frame().body[0]
+    assert condition_may_change(earlier_if.test, earlier_if, second_test)

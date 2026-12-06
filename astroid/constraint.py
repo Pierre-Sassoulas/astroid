@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from abc import ABC, abstractmethod
 from collections.abc import Iterator
+from dataclasses import dataclass
 from typing import Self
 
 from astroid import bases, helpers, nodes, util
@@ -330,6 +331,90 @@ class _CompoundConstraint(Constraint):
         return all(results) if strict else any(results)
 
 
+@dataclass(frozen=True, slots=True)
+class PathCondition:
+    """A condition known to hold, or known not to hold, where a node runs."""
+
+    owner: nodes.NodeNG
+    """The node the condition comes from: an ``if``, ``while`` or conditional
+    expression, a boolean operation, a comprehension condition, or an ``assert``.
+    """
+    test: nodes.NodeNG
+    """The expression that was tested."""
+    holds: bool
+    """True if ``test`` was truthy on every path reaching the node, False if it
+    was falsy.
+    """
+
+
+def _walk_conditions(
+    expr: nodes.NodeNG,
+    frame: nodes.LocalsDictNodeNG,
+    guards_key: str | None,
+    stop_at_deferred: bool,
+) -> Iterator[tuple[nodes.NodeNG, nodes.NodeNG, bool]]:
+    """Yield ``(owner, test, holds)`` for each condition surrounding expr in frame.
+
+    ``guards_key`` selects the asserts and ifs preceding each statement in its
+    block: those reading that name, or all of them for None. The test of an if
+    guard is yielded as not holding: the caller decides whether its body lets a
+    path through (the owner is an ``If`` that is not an ancestor of expr).
+
+    Guards before a function, lambda, class or generator expression do not
+    constrain its body: it may run later, after a reassignment. With
+    ``stop_at_deferred``, the conditions around it are not collected either.
+    """
+    current_node: nodes.NodeNG | None = expr
+    collect_guards = True
+    while current_node is not None and current_node is not frame:
+        parent = current_node.parent
+
+        if isinstance(
+            current_node,
+            (nodes.FunctionDef, nodes.Lambda, nodes.ClassDef, nodes.GeneratorExp),
+        ):
+            if stop_at_deferred:
+                return
+            collect_guards = False
+        elif collect_guards and current_node.is_statement:
+            for guard in _preceding_guards(current_node).get(guards_key, ()):
+                yield guard, guard.test, isinstance(guard, nodes.Assert)
+
+        if isinstance(parent, (nodes.If, nodes.IfExp)):
+            branch, _ = parent.locate_child(current_node)
+            if branch in {"body", "orelse"}:
+                yield parent, parent.test, branch == "body"
+        elif isinstance(parent, nodes.BoolOp):
+            # Later operands are evaluated only if all preceding ones are
+            # truthy for "and", or all falsy for "or".
+            index = parent.values.index(current_node)
+            for previous_value in parent.values[:index]:
+                yield parent, previous_value, parent.op == "and"
+        elif isinstance(parent, nodes.Comprehension):
+            try:
+                index = parent.ifs.index(current_node)
+            except ValueError:
+                pass
+            else:
+                # Preceding conditions of the same generator guard this condition.
+                for if_expr in parent.ifs[:index]:
+                    yield if_expr, if_expr, True
+        elif isinstance(
+            parent, (nodes.ListComp, nodes.SetComp, nodes.DictComp, nodes.GeneratorExp)
+        ):
+            branch, _ = parent.locate_child(current_node)
+            if branch == "generators":
+                # Conditions guard the iterables of all later generators.
+                index = parent.generators.index(current_node)
+                generators = parent.generators[:index]
+            else:  # elt, key or value: guarded by all conditions
+                generators = parent.generators
+            for comprehension in generators:
+                for if_expr in comprehension.ifs:
+                    yield if_expr, if_expr, True
+        current_node = parent
+
+
 def get_constraints(
     expr: _NameNodes, frame: nodes.LocalsDictNodeNG
 ) -> dict[nodes.NodeNG, set[Constraint]]:
@@ -344,72 +429,114 @@ def get_constraints(
     preceding guard statements: asserts, ifs whose body ends with a return, raise,
     continue or break, and ifs whose body assigns expr.
     """
-    current_node: nodes.NodeNG | None = expr
-    constraints_mapping: dict[nodes.NodeNG, set[Constraint]] = {}
     name = (
         expr.attrname
         if isinstance(expr, (nodes.Attribute, nodes.AssignAttr))
         else expr.name
     )
-    # Guards before a function, lambda, class or generator expression do not
-    # constrain its body: it may run later, after a reassignment.
-    collect_guards = True
-    while current_node is not None and current_node is not frame:
-        parent = current_node.parent
-        constraints: set[Constraint] | None = None
-
-        if isinstance(
-            current_node,
-            (nodes.FunctionDef, nodes.Lambda, nodes.ClassDef, nodes.GeneratorExp),
+    constraints_mapping: dict[nodes.NodeNG, set[Constraint]] = {}
+    for owner, test, holds in _walk_conditions(
+        expr,
+        frame,
+        guards_key=name,
+        stop_at_deferred=False,
+    ):
+        if (constraints := set(_match_constraint(expr, test, invert=not holds))) and (
+            not _is_guard_if(owner, expr) or not _lets_through(owner.body, expr)
         ):
-            collect_guards = False
-        elif collect_guards and current_node.is_statement:
-            if guards := _preceding_guards(current_node).get(name):
-                _add_guards_constraints(expr, guards, constraints_mapping)
-
-        if isinstance(parent, (nodes.If, nodes.IfExp)):
-            branch, _ = parent.locate_child(current_node)
-            if branch == "body":
-                constraints = set(_match_constraint(expr, parent.test))
-            elif branch == "orelse":
-                constraints = set(_match_constraint(expr, parent.test, invert=True))
-            if constraints:
-                constraints_mapping[parent] = constraints
-
-        elif isinstance(parent, nodes.BoolOp):
-            # Later operands are evaluated only if all preceding ones are
-            # truthy for "and", or all falsy for "or".
-            index = parent.values.index(current_node)
-            constraints = set()
-            for previous_value in parent.values[:index]:
-                constraints.update(
-                    _match_constraint(expr, previous_value, invert=parent.op == "or")
-                )
-            if constraints:
-                constraints_mapping[parent] = constraints
-        elif isinstance(parent, nodes.Comprehension):
-            try:
-                index = parent.ifs.index(current_node)
-            except ValueError:
-                pass
-            else:
-                # Preceding conditions of the same generator guard this condition.
-                _add_ifs_constraints(expr, parent.ifs[:index], constraints_mapping)
-        elif isinstance(
-            parent, (nodes.ListComp, nodes.SetComp, nodes.DictComp, nodes.GeneratorExp)
-        ):
-            branch, _ = parent.locate_child(current_node)
-            if branch == "generators":
-                # Conditions guard the iterables of all later generators.
-                index = parent.generators.index(current_node)
-                generators = parent.generators[:index]
-            else:  # elt, key or value: guarded by all conditions
-                generators = parent.generators
-            for comprehension in generators:
-                _add_ifs_constraints(expr, comprehension.ifs, constraints_mapping)
-        current_node = parent
-
+            constraints_mapping.setdefault(owner, set()).update(constraints)
     return constraints_mapping
+
+
+def get_path_conditions(
+    node: nodes.NodeNG,
+    frame: nodes.LocalsDictNodeNG | None = None,
+    *,
+    still_holding: bool = True,
+) -> list[PathCondition]:
+    """Return the conditions that still hold, or still fail, where node runs.
+
+    They come from the enclosing ``if``, ``elif`` and ``else`` branches and
+    conditional expressions, the preceding operands of boolean operations,
+    comprehension conditions, and the asserts and exiting ifs (``if x: return``)
+    before node in its blocks, up to frame (by default, the frame of node).
+
+    Unlike ``get_constraints``, they are not limited to the conditions on one
+    name. A condition is left out if node is in a function, lambda, class or
+    generator expression defined under it, which can run later. With
+    ``still_holding``, it is also left out if a name or attribute it reads may
+    be assigned after it is tested and before node runs; without, the caller
+    decides with ``condition_may_change``: the test held when it ran, which is
+    enough to compare it with another test. Calls in a test are not tracked:
+    their result may differ when called again.
+
+    The innermost conditions come first.
+    """
+    if frame is None:
+        frame = node.frame()
+    return [
+        PathCondition(owner, test, holds)
+        for owner, test, holds in _walk_conditions(
+            node,
+            frame,
+            guards_key=None,
+            stop_at_deferred=True,
+        )
+        if (not _is_guard_if(owner, node) or _exits(owner.body))
+        and not (still_holding and condition_may_change(test, owner, node))
+    ]
+
+
+def _is_guard_if(owner: nodes.NodeNG, node: nodes.NodeNG) -> bool:
+    """Return True if owner is an if preceding node, not one around it."""
+    return isinstance(owner, nodes.If) and not owner.parent_of(node)
+
+
+def _exits(body: list[nodes.NodeNG]) -> bool:
+    """Return True if the code after body cannot be reached from its end."""
+    return isinstance(
+        body[-1], (nodes.Return, nodes.Raise, nodes.Continue, nodes.Break)
+    )
+
+
+def condition_may_change(
+    test: nodes.NodeNG, owner: nodes.NodeNG, node: nodes.NodeNG
+) -> bool:
+    """Return True if a name or attribute read by test may be assigned after test
+    runs and before node is done running.
+
+    owner is the statement or expression test belongs to, as in
+    ``PathCondition``: an assignment in a loop around node but not around owner
+    can run between them on a later iteration. owner does not have to be around
+    node: this also tells whether a condition tested earlier, in a sibling
+    ``if``, still has the same value at node. Calls are not tracked.
+    """
+    start = (test.end_lineno, test.end_col_offset)
+    end = _unconstrained_range_end(owner, node)
+    if None in start or None in end:
+        return True
+
+    def in_range(assignment: nodes.NodeNG) -> bool:
+        position = (assignment.lineno, assignment.col_offset)
+        return None in position or start < position <= end
+
+    attributes: list[nodes.Attribute] = []
+    # The target of an assignment expression in test counts as read: the
+    # condition is about the value it binds.
+    for read in test.nodes_of_class((nodes.Name, nodes.AssignName, nodes.Attribute)):
+        if isinstance(read, nodes.Attribute):
+            attributes.append(read)
+            continue
+        # All the assignments in the scope binding the name, not only those
+        # reaching test.
+        scope, _ = read.lookup(read.name)
+        if any(in_range(assignment) for assignment in scope.locals.get(read.name, ())):
+            return True
+    return any(
+        in_range(assign_attr) and _same_target(assign_attr, attribute)
+        for attribute in attributes
+        for assign_attr in node.frame().nodes_of_class(nodes.AssignAttr)
+    )
 
 
 def constraint_applies(
@@ -456,7 +583,9 @@ def _unconstrained_range_end(
             end = node
         node = node.parent
     if end is None:
-        return (expr.lineno, expr.col_offset)
+        # The end of expr: an assignment expression inside it runs before it
+        # is done.
+        return (expr.end_lineno, expr.end_col_offset)
     return (end.end_lineno, end.end_col_offset)
 
 
@@ -472,29 +601,11 @@ a new attribute gives a node a ``__dict__`` of its own, and parents are far fewe
 """
 
 
-def _add_guards_constraints(
-    expr: _NameNodes,
-    guards: tuple[nodes.If | nodes.Assert, ...],
-    constraints_mapping: dict[nodes.NodeNG, set[Constraint]],
-) -> None:
-    """Add the constraints of guards for expr.
-
-    After an assert, its test holds. After an if, its test is false for a value
-    assigned before it, if its body cannot let that value through: the body exits,
-    or it assigns expr again.
-    """
-    for guard in guards:
-        is_if = isinstance(guard, nodes.If)
-        constraints = set(_match_constraint(expr, guard.test, invert=is_if))
-        if constraints and not (is_if and _lets_through(guard.body, expr)):
-            constraints_mapping[guard] = constraints
-
-
 def _lets_through(body: list[nodes.NodeNG], expr: _NameNodes) -> bool:
     """Return True if a value of expr assigned before body can reach the code
     after it.
     """
-    if isinstance(body[-1], (nodes.Return, nodes.Raise, nodes.Continue, nodes.Break)):
+    if _exits(body):
         return False
     for stmt in body:
         if isinstance(stmt, nodes.Assign):
@@ -510,12 +621,12 @@ def _lets_through(body: list[nodes.NodeNG], expr: _NameNodes) -> bool:
 
 def _preceding_guards(
     stmt: nodes.NodeNG,
-) -> dict[str, tuple[nodes.If | nodes.Assert, ...]]:
+) -> dict[str | None, tuple[nodes.If | nodes.Assert, ...]]:
     """Return the asserts and ifs preceding stmt in its block, by the names and
     attribute names their test reads: a test that does not read a name cannot
-    constrain it.
+    constrain it. The key None gives all of them.
     """
-    by_stmt: dict[nodes.NodeNG, dict[str, tuple[nodes.If | nodes.Assert, ...]]]
+    by_stmt: dict[nodes.NodeNG, dict[str | None, tuple[nodes.If | nodes.Assert, ...]]]
     by_stmt = getattr(stmt.parent, _PRECEDING_GUARDS_ATTR, None)
     if by_stmt is None:
         by_stmt = {}
@@ -529,12 +640,12 @@ def _preceding_guards(
         stmts = [stmt]
     # Fill the cache for the whole block at once. Statements between two guards
     # share the same mapping.
-    guards: dict[str, tuple[nodes.If | nodes.Assert, ...]] = {}
+    guards: dict[str | None, tuple[nodes.If | nodes.Assert, ...]] = {}
     for sibling in stmts:
         by_stmt[sibling] = guards
         if isinstance(sibling, (nodes.If, nodes.Assert)):
             guards = guards.copy()
-            for name in _read_names(sibling.test):
+            for name in (*_read_names(sibling.test), None):
                 guards[name] = (*guards.get(name, ()), sibling)
     return by_stmt[stmt]
 
@@ -554,18 +665,6 @@ def _same_target(target: nodes.NodeNG, expr: _NameNodes) -> bool:
     if isinstance(target, nodes.AssignAttr) and isinstance(expr, nodes.Attribute):
         return target.attrname == expr.attrname and _matches(target.expr, expr.expr)
     return False
-
-
-def _add_ifs_constraints(
-    expr: _NameNodes,
-    ifs: list[nodes.NodeNG],
-    constraints_mapping: dict[nodes.NodeNG, set[Constraint]],
-) -> None:
-    """Add the constraints matching each comprehension condition in ifs."""
-    for if_expr in ifs:
-        constraints = set(_match_constraint(expr, if_expr))
-        if constraints:
-            constraints_mapping[if_expr] = constraints
 
 
 _CONSTRAINTS_BY_NODE_TYPE: dict[type[nodes.NodeNG], tuple[type[Constraint], ...]] = {
