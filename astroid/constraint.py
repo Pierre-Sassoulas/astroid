@@ -7,11 +7,12 @@
 from __future__ import annotations
 
 from abc import ABC, abstractmethod
-from collections.abc import Iterator
-from dataclasses import dataclass
+from collections.abc import Iterable, Iterator
+from dataclasses import dataclass, field
 from typing import Self
 
 from astroid import bases, helpers, nodes, util
+from astroid.const import Context
 from astroid.context import InferenceContext
 from astroid.exceptions import (
     AstroidError,
@@ -50,6 +51,26 @@ class Constraint(ABC):
     ) -> bool:
         """Return True if this constraint is satisfied by the given inferred value."""
 
+    def implies(self, other: Constraint) -> bool:
+        """Return True if other holds whenever this constraint holds.
+
+        False when it cannot be shown. Both constraints are taken to be about the
+        same values: the caller checks that their subject is not assigned between
+        the two tests (see ``conditions_imply``).
+        """
+        return (
+            type(other) is type(self)
+            and other.negate == self.negate
+            and _same_expression(other.node, self.node)
+            and self._same_arguments(other)
+        )
+
+    def _same_arguments(self, other: Self) -> bool:
+        """Return True if other has the same arguments as this constraint, besides
+        its subject. other is of the same type.
+        """
+        return True
+
 
 class NoneConstraint(Constraint):
     """Represents an "is None" or "is not None" constraint."""
@@ -86,6 +107,26 @@ class NoneConstraint(Constraint):
 
         # Return the XOR of self.negate and matches(inferred, self.CONST_NONE)
         return self.negate ^ _matches(inferred, self.CONST_NONE)
+
+    def implies(self, other: Constraint) -> bool:
+        """``x is None`` also means ``not x``, and ``x != <constant>`` for any
+        constant other than None.
+        """
+        if super().implies(other):
+            return True
+        if (
+            self.negate
+            or not other.negate
+            or not _same_expression(other.node, self.node)
+        ):
+            return False
+        if isinstance(other, BooleanConstraint):
+            return True
+        return (
+            isinstance(other, EqualityConstraint)
+            and isinstance(other.operand, nodes.Const)
+            and other.operand.value is not None
+        )
 
 
 class BooleanConstraint(Constraint):
@@ -174,6 +215,27 @@ class TypeConstraint(Constraint):
             return self.negate ^ matches_checked_types
         except (InferenceError, AstroidTypeError, MroError):
             return True
+
+    def _same_arguments(self, other: Self) -> bool:
+        return _same_expression(other.classinfo, self.classinfo)
+
+    def implies(self, other: Constraint) -> bool:
+        """``isinstance(x, A)`` also means ``isinstance(x, (A, B))``, and
+        ``not isinstance(x, (A, B))`` means ``not isinstance(x, A)``.
+
+        Subclasses are not considered: that would need inference.
+        """
+        if super().implies(other):
+            return True
+        if not (
+            isinstance(other, TypeConstraint)
+            and other.negate == self.negate
+            and _same_expression(other.node, self.node)
+        ):
+            return False
+        if self.negate:
+            return _classinfo_within(other.classinfo, self.classinfo)
+        return _classinfo_within(self.classinfo, other.classinfo)
 
 
 class CallableConstraint(Constraint):
@@ -275,6 +337,34 @@ class EqualityConstraint(Constraint):
 
         return True
 
+    def _same_arguments(self, other: Self) -> bool:
+        return _same_expression(other.operand, self.operand)
+
+    def implies(self, other: Constraint) -> bool:
+        """``x == <constant>`` also means ``x != <another constant>``, and
+        ``x is not None`` when the constant is not None.
+
+        This assumes that x compares like the constants it is compared with: an
+        object whose ``__eq__`` returns True for anything would not.
+        """
+        if super().implies(other):
+            return True
+        if (
+            self.negate
+            or not other.negate
+            or not isinstance(self.operand, nodes.Const)
+            or not _same_expression(other.node, self.node)
+        ):
+            return False
+        if isinstance(other, NoneConstraint):
+            return self.operand.value is not None
+        return (
+            isinstance(other, EqualityConstraint)
+            and isinstance(other.operand, nodes.Const)
+            # 1 == 1.0 == True: equal values are not different constants.
+            and other.operand.value != self.operand.value
+        )
+
 
 class _CompoundConstraint(Constraint):
     """Represents an "x and y" or "x or y" constraint."""
@@ -345,6 +435,174 @@ class PathCondition:
     """True if ``test`` was truthy on every path reaching the node, False if it
     was falsy.
     """
+
+
+_PURE_BUILTINS = frozenset(("callable", "hasattr", "isinstance", "issubclass", "len"))
+"""Builtins that give the same result when called again on the same values."""
+
+
+def constraint_from_test(test: nodes.NodeNG, negate: bool = False) -> Constraint | None:
+    """Return the constraint that test being truthy, or falsy with negate, puts
+    on the values it reads, whatever their names.
+
+    ``a and b`` and ``a or b`` give a compound constraint, even if a and b are
+    about different names. A test that matches no constraint pattern gives a
+    ``BooleanConstraint`` on the test itself: it is only known to be truthy,
+    which is still enough to compare it with the same test elsewhere.
+
+    Return None if the test depends on a call, other than to the builtins in
+    ``_PURE_BUILTINS``: calling again may give another result.
+    """
+    match test:
+        case nodes.UnaryOp(op="not"):
+            return constraint_from_test(test.operand, not negate)
+        case nodes.NamedExpr():
+            # The condition is about the name it binds, whatever the value was.
+            return BooleanConstraint(node=test.target, negate=negate)
+        case nodes.BoolOp():
+            children = [constraint_from_test(value, negate) for value in test.values]
+            if None in children:
+                return None
+            return _CompoundConstraint(
+                node=test, op=test.op, children=children, negate=negate
+            )
+    if _has_call(test):
+        return None
+    if (subject := _subject(test)) is not None:
+        for constraint in _match_constraint(subject, test, negate):
+            return constraint
+    return BooleanConstraint(node=test, negate=negate)
+
+
+def conditions_imply(
+    premises: Iterable[PathCondition], conclusions: Iterable[PathCondition]
+) -> bool:
+    """Return True if the premises make all the conclusions hold.
+
+    A premise is used only if the names and attributes it reads cannot change
+    between it and any conclusion (see ``condition_may_change``): then the
+    same test gives the same value in both places. The parts of a premise
+    that depend on a call are left out. A conclusion that depends on one
+    cannot be shown.
+
+    For instance, with ``get_path_conditions``: the conditions where a name is
+    used imply the conditions under which it was assigned.
+    """
+    conclusions = list(conclusions)
+    wanted = _Conjunction()
+    for conclusion in conclusions:
+        constraint = constraint_from_test(conclusion.test, not conclusion.holds)
+        if constraint is None:
+            return False
+        wanted.add(constraint)
+    known = _Conjunction()
+    for premise in premises:
+        if any(_changes_between(premise, conclusion) for conclusion in conclusions):
+            continue
+        for test, negate in _conjuncts(premise.test, not premise.holds):
+            if (constraint := constraint_from_test(test, negate)) is not None:
+                known.add(constraint)
+    return known.implies(wanted)
+
+
+def _conjuncts(test: nodes.NodeNG, negate: bool) -> Iterator[tuple[nodes.NodeNG, bool]]:
+    """Split ``a and b`` holding, or ``a or b`` failing, into the tests that
+    each hold or fail, as ``(test, negate)``.
+    """
+    if isinstance(test, nodes.UnaryOp) and test.op == "not":
+        yield from _conjuncts(test.operand, not negate)
+    elif isinstance(test, nodes.BoolOp) and (test.op == "and") != negate:
+        for value in test.values:
+            yield from _conjuncts(value, negate)
+    else:
+        yield test, negate
+
+
+def _changes_between(condition: PathCondition, other: PathCondition) -> bool:
+    """Return True if a name read by the test that runs first may be assigned
+    before the other test is done: they may not be about the same values.
+    """
+    first, second = condition, other
+    if (first.test.lineno, first.test.col_offset) > (
+        second.test.lineno,
+        second.test.col_offset,
+    ):
+        first, second = second, first
+    return condition_may_change(first.test, first.owner, second.test)
+
+
+@dataclass
+class _Conjunction:
+    """Constraints that all hold: single constraints, and disjunctions of
+    conjunctions of which at least one holds.
+    """
+
+    constraints: list[Constraint] = field(default_factory=list)
+    disjunctions: list[list[_Conjunction]] = field(default_factory=list)
+
+    def add(self, constraint: Constraint) -> None:
+        if not isinstance(constraint, _CompoundConstraint):
+            self.constraints.append(constraint)
+        elif (constraint.op == "and") != constraint.negate:
+            # The children carry the negation already: ``not (a or b)`` has
+            # children ``not a`` and ``not b``, which must all hold.
+            for child in constraint.children:
+                self.add(child)
+        else:
+            alternatives = []
+            for child in constraint.children:
+                alternative = _Conjunction()
+                alternative.add(child)
+                alternatives.append(alternative)
+            self.disjunctions.append(alternatives)
+
+    def implies(self, other: _Conjunction) -> bool:
+        """Return True if these constraints make all of other's hold."""
+        return all(
+            self._implies_constraint(wanted) for wanted in other.constraints
+        ) and all(
+            self._implies_disjunction(disjunction) for disjunction in other.disjunctions
+        )
+
+    def _implies_constraint(self, wanted: Constraint) -> bool:
+        if any(known.implies(wanted) for known in self.constraints):
+            return True
+        # Or by cases: ``(a and b) or (a and c)`` implies ``a``.
+        return any(
+            all(
+                self._assuming(index, case)._implies_constraint(wanted)
+                for case in cases
+            )
+            for index, cases in enumerate(self.disjunctions)
+        )
+
+    def _implies_disjunction(self, disjunction: list[_Conjunction]) -> bool:
+        """Return True if one of the alternatives in disjunction holds."""
+        if any(self.implies(alternative) for alternative in disjunction):
+            return True
+        # Reason by cases on one of our own disjunctions: it is enough that
+        # each of its alternatives implies one of the wanted ones.
+        return any(
+            all(
+                any(
+                    self._assuming(index, case).implies(alternative)
+                    for alternative in disjunction
+                )
+                for case in cases
+            )
+            for index, cases in enumerate(self.disjunctions)
+        )
+
+    def _assuming(self, index: int, case: _Conjunction) -> _Conjunction:
+        """These constraints, with the disjunction at index replaced by case."""
+        return _Conjunction(
+            constraints=[*self.constraints, *case.constraints],
+            disjunctions=[
+                *self.disjunctions[:index],
+                *self.disjunctions[index + 1 :],
+                *case.disjunctions,
+            ],
+        )
 
 
 def _walk_conditions(
@@ -521,21 +779,37 @@ def condition_may_change(
         return None in position or start < position <= end
 
     attributes: list[nodes.Attribute] = []
+    subscripts: list[nodes.Subscript] = []
     # The target of an assignment expression in test counts as read: the
     # condition is about the value it binds.
-    for read in test.nodes_of_class((nodes.Name, nodes.AssignName, nodes.Attribute)):
+    for read in test.nodes_of_class(
+        (nodes.Name, nodes.AssignName, nodes.Attribute, nodes.Subscript)
+    ):
         if isinstance(read, nodes.Attribute):
             attributes.append(read)
+            continue
+        if isinstance(read, nodes.Subscript):
+            subscripts.append(read)
             continue
         # All the assignments in the scope binding the name, not only those
         # reaching test.
         scope, _ = read.lookup(read.name)
         if any(in_range(assignment) for assignment in scope.locals.get(read.name, ())):
             return True
-    return any(
+    frame = node.frame()
+    if any(
         in_range(assign_attr) and _same_target(assign_attr, attribute)
         for attribute in attributes
-        for assign_attr in node.frame().nodes_of_class(nodes.AssignAttr)
+        for assign_attr in frame.nodes_of_class(nodes.AssignAttr)
+    ):
+        return True
+    # ``d[k] = v`` or ``del d[k]`` changes what ``d[k]`` reads.
+    return any(
+        store.ctx != Context.Load
+        and in_range(store)
+        and _same_expression(store.value, subscript.value)
+        for subscript in subscripts
+        for store in frame.nodes_of_class(nodes.Subscript)
     )
 
 
@@ -689,6 +963,60 @@ def _matches(node1: nodes.NodeNG | bases.Proxy, node2: nodes.NodeNG) -> bool:
         return node1.value == node2.value
 
     return False
+
+
+def _same_expression(node1: nodes.NodeNG, node2: nodes.NodeNG) -> bool:
+    """Return True if the two expressions read the same.
+
+    A name and the target of an assignment expression binding it are the same.
+    ``1`` and ``1.0`` are not, even if equal.
+    """
+    if isinstance(node1, nodes.Const) and isinstance(node2, nodes.Const):
+        return type(node1.value) is type(node2.value) and node1.value == node2.value
+    if isinstance(node1, (nodes.Name, nodes.AssignName)) and isinstance(
+        node2, (nodes.Name, nodes.AssignName)
+    ):
+        return node1.name == node2.name
+    return type(node1) is type(node2) and node1.as_string() == node2.as_string()
+
+
+def _classinfo_within(classinfo: nodes.NodeNG, other: nodes.NodeNG) -> bool:
+    """Return True if every class in classinfo is in other, as written."""
+    classes = classinfo.elts if isinstance(classinfo, nodes.Tuple) else [classinfo]
+    others = other.elts if isinstance(other, nodes.Tuple) else [other]
+    return all(any(_same_expression(c, o) for o in others) for c in classes)
+
+
+def _subject(test: nodes.NodeNG) -> nodes.Name | nodes.Attribute | None:
+    """Return the name or attribute a single test is about, if any."""
+    match test:
+        case nodes.Compare(ops=[(_, right)]):
+            subject = right if isinstance(test.left, nodes.Const) else test.left
+        case nodes.Call(args=[first, *_]):
+            subject = first
+        case _:
+            subject = test
+    return subject if isinstance(subject, (nodes.Name, nodes.Attribute)) else None
+
+
+def _has_call(test: nodes.NodeNG) -> bool:
+    """Return True if test calls something that may return another result when
+    called again.
+
+    Not a call in the value of an assignment expression: the test is about the
+    name it binds. Not a call to a builtin in ``_PURE_BUILTINS``.
+    """
+    return any(
+        not _is_pure_builtin_call(call)
+        for call in test.nodes_of_class(nodes.Call, skip_klass=nodes.NamedExpr)
+    )
+
+
+def _is_pure_builtin_call(call: nodes.Call) -> bool:
+    if not (isinstance(call.func, nodes.Name) and call.func.name in _PURE_BUILTINS):
+        return False
+    scope, _ = call.func.lookup(call.func.name)
+    return isinstance(scope, nodes.Module) and scope.name == "builtins"
 
 
 def _match_constraint(

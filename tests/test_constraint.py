@@ -18,7 +18,9 @@ from astroid.constraint import (
     PathCondition,
     _CompoundConstraint,
     condition_may_change,
+    conditions_imply,
     constraint_applies,
+    constraint_from_test,
     get_path_conditions,
 )
 from astroid.context import _invalidate_cache
@@ -2799,29 +2801,25 @@ def f(a, c):
 
 def test_condition_may_change_walrus_target() -> None:
     """The name bound by an assignment expression in the test is tracked."""
-    node = builder.extract_node(
-        """
+    node = builder.extract_node("""
         def f(get):
             if flag := get():
                 pass
             flag = None
             flag  #@
-        """
-    )
+        """)
     earlier_if = node.frame().body[0]
     assert condition_may_change(earlier_if.test, earlier_if, node)
 
 
 def test_get_path_conditions_not_still_holding() -> None:
     """Without still_holding, a condition whose names change afterwards stays."""
-    node = builder.extract_node(
-        """
+    node = builder.extract_node("""
         def f(a, c):
             if a:
                 a = None
                 c  #@
-        """
-    )
+        """)
     assert get_path_conditions(node) == []
     (condition,) = get_path_conditions(node, still_holding=False)
     assert condition.test.as_string() == "a"
@@ -2830,14 +2828,200 @@ def test_get_path_conditions_not_still_holding() -> None:
 
 def test_condition_may_change_inside_node() -> None:
     """An assignment expression inside node runs before node is done."""
-    second_test = builder.extract_node(
-        """
+    second_test = builder.extract_node("""
         def f(a, b):
             if a:
                 pass
             if (a := b) and a:  #@
                 pass
-        """
-    ).test
+        """).test
     earlier_if = second_test.frame().body[0]
     assert condition_may_change(earlier_if.test, earlier_if, second_test)
+
+
+def _implied(guard: str, use_test: str, between: str = "pass") -> bool:
+    """Return True if the conditions of the use imply the guard of the
+    definition, in ``if <guard>: value = 1``, then ``if <use_test>: value``.
+    """
+    node = builder.extract_node(f"""
+        def f(a, b, d, g):
+            if {guard}:
+                value = 1
+            {between}
+            if {use_test}:
+                value  #@
+        """)
+    definition = node.frame().body[0]
+    return conditions_imply(
+        get_path_conditions(node, still_holding=False),
+        [PathCondition(definition, definition.test, True)],
+    )
+
+
+@pytest.mark.parametrize(
+    ("guard", "use_test", "implied"),
+    (
+        # Same test, or one implying it as written.
+        ("a", "a", True),
+        ("a", "b", False),
+        ("a", "not not a", True),
+        ("not a", "not a", True),
+        ("a", "not a", False),
+        ("a.b", "a.b and b", True),
+        ("a > 5", "a > 5", True),
+        ("a > 5", "a > 10", False),
+        ("len(a)", "len(a)", True),
+        ("hasattr(a, 'x')", "hasattr(a, 'x')", True),
+        # Compounds over several names.
+        ("a or b", "a", True),
+        ("a or b", "b and a", True),
+        ("a and b", "a", False),
+        ("a and b", "b and a", True),
+        ("a or b", "not (not a and not b)", True),
+        ("not (a and b)", "not a", True),
+        ("a or b", "a or b", True),
+        ("a or b or d", "b or a", True),
+        ("a or b", "a or d", False),
+        # Reasoning by cases on a disjunction of the use's conditions.
+        ("a or b", "(a and d) or (b and d)", True),
+        ("a", "(a and d) or (a and b)", True),
+        ("a", "(a and d) or b", False),
+        # None checks.
+        ("a is not None", "a is not None", True),
+        ("not a", "a is None", True),
+        ("a", "a is not None", False),
+        ("a != 1", "a is None", True),
+        ("a != None", "a is None", False),
+        ("a is None", "a is not None", False),
+        ("a is not None", "None is not a", False),
+        # Equality.
+        ("a == 1", "a == 1", True),
+        ("a == 1", "1 == a", True),
+        ("a != 1", "a == 2", True),
+        ("a != 1", "a == 1.0", False),
+        ("a != 1", "a == True", False),
+        ("a != 2", "a == 2.0", False),
+        ("a is not None", "a == 'A'", True),
+        ("a is not None", "a == None", False),
+        ("a != 1", "a != 2", False),
+        ("a != b", "a == 1", False),
+        ("a != 1", "a == b", False),
+        ("a == b", "a == b", True),
+        ("a == b", "a == d", False),
+        ("a != 'x'", "a == 'y' or a == 'z'", True),
+        # Types.
+        ("isinstance(a, int)", "isinstance(a, int)", True),
+        ("isinstance(a, (int, str))", "isinstance(a, int)", True),
+        ("isinstance(a, int)", "isinstance(a, (int, str))", False),
+        ("not isinstance(a, int)", "not isinstance(a, (int, str))", True),
+        ("not isinstance(a, (int, str))", "not isinstance(a, int)", False),
+        ("isinstance(a, int)", "isinstance(b, int)", False),
+        ("isinstance(a, int)", "not isinstance(a, int)", False),
+        ("callable(a)", "callable(a)", True),
+        # Calls may give another result.
+        ("g()", "g()", False),
+        ("a", "g() and a", True),
+        ("a", "a or g()", False),
+        ("a and g()", "a and g()", False),
+        ("a.b()", "a.b()", False),
+    ),
+)
+def test_conditions_imply(guard: str, use_test: str, implied: bool) -> None:
+    assert _implied(guard, use_test) is implied
+
+
+@pytest.mark.parametrize(
+    ("guard", "between", "implied"),
+    (
+        ("a", "a = b", False),
+        ("a", "b = a", True),
+        ("a.b", "a.b = 1", False),
+        ("d[0]", "d[1] = 0", False),
+        ("d[0]", "del d[0]", False),
+        ("d[0]", "b[0] = 1", True),
+        ("d[0]", "print(d[0])", True),
+    ),
+)
+def test_conditions_imply_change_between(
+    guard: str, between: str, implied: bool
+) -> None:
+    assert _implied(guard, guard, between) is implied
+
+
+def test_conditions_imply_assignment_expression() -> None:
+    node = builder.extract_node("""
+        def f(g):
+            if x := g():
+                value = 1
+            if not not x:
+                value  #@
+        """)
+    definition = node.frame().body[0]
+    assert conditions_imply(
+        get_path_conditions(node, still_holding=False),
+        [PathCondition(definition, definition.test, True)],
+    )
+
+
+def test_conditions_imply_shadowed_builtin() -> None:
+    """A call to a name shadowing a pure builtin may give another result."""
+    node = builder.extract_node("""
+        def f(a, isinstance):
+            if isinstance(a, int):
+                value = 1
+            if isinstance(a, int):
+                value  #@
+        """)
+    definition = node.frame().body[0]
+    assert not conditions_imply(
+        get_path_conditions(node, still_holding=False),
+        [PathCondition(definition, definition.test, True)],
+    )
+
+
+def test_conditions_imply_nothing_to_show() -> None:
+    assert conditions_imply([], [])
+
+
+@pytest.mark.parametrize(
+    ("test", "expected"),
+    (
+        ("x", "BooleanConstraint"),
+        ("x is None", "NoneConstraint"),
+        ("x == 1", "EqualityConstraint"),
+        ("isinstance(x, int)", "TypeConstraint"),
+        ("callable(x)", "CallableConstraint"),
+        ("x and y", "_CompoundConstraint"),
+        ("x > 1", "BooleanConstraint"),
+        ("x[0]", "BooleanConstraint"),
+        ("1 == 1", "BooleanConstraint"),
+        ("f()", None),
+        ("x and f()", None),
+    ),
+)
+def test_constraint_from_test(test: str, expected: str | None) -> None:
+    constraint = constraint_from_test(builder.extract_node(test))
+    assert (None if constraint is None else type(constraint).__name__) == expected
+
+
+@pytest.mark.parametrize(("between", "implied"), (("pass", True), ("a = b", False)))
+def test_conditions_imply_premise_before_definition(
+    between: str, implied: bool
+) -> None:
+    """A condition tested before the definition must not change up to its guard."""
+    node = builder.extract_node(f"""
+        def f(a, b):
+            if a:
+                {between}
+                if a:
+                    value = 1
+                value  #@
+        """)
+    definition = node.frame().body[0].body[-2]
+    assert (
+        conditions_imply(
+            get_path_conditions(node, still_holding=False),
+            [PathCondition(definition, definition.test, True)],
+        )
+        is implied
+    )
