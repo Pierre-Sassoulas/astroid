@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+import copy
 from abc import ABC, abstractmethod
 from collections.abc import Iterable, Iterator
 from dataclasses import dataclass, field
@@ -565,7 +566,11 @@ class _Conjunction:
         )
 
     def _implies_constraint(self, wanted: Constraint) -> bool:
-        if any(known.implies(wanted) for known in self.constraints):
+        # Contradictory constraints: no path has them all, a case that cannot
+        # happen.
+        if self._contradictory() or any(
+            known.implies(wanted) for known in self.constraints
+        ):
             return True
         # Or by cases: ``(a and b) or (a and c)`` implies ``a``.
         return any(
@@ -591,6 +596,16 @@ class _Conjunction:
                 for case in cases
             )
             for index, cases in enumerate(self.disjunctions)
+        )
+
+    def _contradictory(self) -> bool:
+        """Return True if one of these constraints rules out another, as ``a``
+        and ``not a``, or ``x == 1`` and ``x == 2``.
+        """
+        return any(
+            known.implies(_negated(other))
+            for known in self.constraints
+            for other in self.constraints
         )
 
     def _assuming(self, index: int, case: _Conjunction) -> _Conjunction:
@@ -963,6 +978,13 @@ def _matches(node1: nodes.NodeNG | bases.Proxy, node2: nodes.NodeNG) -> bool:
         return node1.value == node2.value
 
     return False
+
+
+def _negated(constraint: Constraint) -> Constraint:
+    """Return the opposite of a constraint that is not compound."""
+    opposite = copy.copy(constraint)
+    opposite.negate = not constraint.negate
+    return opposite
 
 
 def _same_expression(node1: nodes.NodeNG, node2: nodes.NodeNG) -> bool:

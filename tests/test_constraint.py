@@ -2886,6 +2886,10 @@ def _implied(guard: str, use_test: str, between: str = "pass") -> bool:
         ("a or b", "(a and d) or (b and d)", True),
         ("a", "(a and d) or (a and b)", True),
         ("a", "(a and d) or b", False),
+        # Cases that cannot happen.
+        ("b", "(a or b) and not a", True),
+        ("a == 2", "(a == 1 or a == 2) and a != 1", True),
+        ("d", "(a or b) and not a", False),
         # None checks.
         ("a is not None", "a is not None", True),
         ("not a", "a is None", True),
