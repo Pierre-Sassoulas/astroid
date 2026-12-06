@@ -661,7 +661,20 @@ class OperatorNode(NodeNG):
         This is used by both normal binary operations and augmented binary
         operations, the only difference is the flow factory used.
         """
-        from astroid import helpers  # pylint: disable=import-outside-toplevel
+        # pylint: disable-next=import-outside-toplevel
+        from astroid import helpers, protocols
+
+        typed = protocols.typed_unknown_binary_op(left, binary_opnode.op, right)
+        if typed is not None:
+            if OperatorNode._is_not_implemented(typed):
+                yield util.BadBinaryOperationMessage(
+                    helpers.object_type(left),
+                    binary_opnode.op,
+                    helpers.object_type(right),
+                )
+            else:
+                yield typed
+            return
 
         context, reverse_context = OperatorNode._get_binop_contexts(
             context, left, right

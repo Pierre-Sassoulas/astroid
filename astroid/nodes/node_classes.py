@@ -1904,6 +1904,8 @@ class Compare(NodeNG):
     ) -> Generator[nodes.Const | util.UninferableBase]:
         """Chained comparison inference logic."""
         retval: bool | util.UninferableBase = True
+        # Whether a comparison gives a bool whose value is unknown.
+        some_bool = False
 
         ops = self.ops
         left_node = self.left
@@ -1917,11 +1919,18 @@ class Compare(NodeNG):
             except (AstroidTypeError, AstroidValueError):
                 retval = util.Uninferable
                 break
+            if retval is util.Uninferable and protocols.typed_unknown_compare(
+                lhs, op, rhs
+            ):
+                # Go on: a later comparison known to be False decides the result.
+                some_bool, retval = True, True
             if retval is not True:
                 break  # short-circuit
             lhs = rhs  # continue
         if retval is util.Uninferable:
             yield retval  # type: ignore[misc]
+        elif retval and some_bool:
+            yield AstroidManager().builtins_module["bool"].instantiate_class()
         else:
             yield Const(retval)
 
@@ -4369,7 +4378,8 @@ class UnaryOp(_base_nodes.OperatorNode):
 
         for operand in self.operand.infer(context):
             try:
-                yield operand.infer_unary_op(self.op)
+                typed = protocols.typed_unknown_unary_op(operand, self.op)
+                yield typed if typed is not None else operand.infer_unary_op(self.op)
             except TypeError as exc:
                 # The operand doesn't support this operation.
                 yield util.BadUnaryOperationMessage(operand, self.op, exc)

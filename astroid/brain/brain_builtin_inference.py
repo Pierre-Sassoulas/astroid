@@ -158,12 +158,31 @@ class whatever(object):
 """
 
 
+# The methods give an instance of the annotated type: a value whose type is
+# known but not its value.
+INT_CLASS = """
+class whatever(object):
+    def bit_length(self) -> int: ...
+    def bit_count(self) -> int: ...
+    def conjugate(self) -> int: ...
+    def to_bytes(self, length=1, byteorder="big", *, signed=False) -> bytes: ...
+"""
+
+
+FLOAT_CLASS = """
+class whatever(object):
+    def is_integer(self) -> bool: ...
+    def hex(self) -> str: ...
+    def conjugate(self) -> float: ...
+"""
+
+
 def _use_default() -> NoReturn:  # pragma: no cover
     raise UseInferenceDefault()
 
 
-def _extend_string_class(class_node, code, rvalue):
-    """Function to extend builtin str/unicode class."""
+def _extend_builtin_class(class_node, code, rvalue=""):
+    """Replace methods of a builtin class by those of the class in ``code``."""
     code = code.format(rvalue=rvalue)
     fake = AstroidBuilder(AstroidManager()).string_build(code)["whatever"]
     for method in fake.mymethods():
@@ -186,8 +205,10 @@ def on_bootstrap():
     """Called by astroid_bootstrapping()."""
     _extend_builtins(
         {
-            "bytes": partial(_extend_string_class, code=BYTES_CLASS, rvalue="b''"),
-            "str": partial(_extend_string_class, code=STR_CLASS, rvalue="''"),
+            "bytes": partial(_extend_builtin_class, code=BYTES_CLASS, rvalue="b''"),
+            "str": partial(_extend_builtin_class, code=STR_CLASS, rvalue="''"),
+            "int": partial(_extend_builtin_class, code=INT_CLASS),
+            "float": partial(_extend_builtin_class, code=FLOAT_CLASS),
         }
     )
 
@@ -876,7 +897,9 @@ def infer_isinstance(
     return nodes.Const(isinstance_bool)
 
 
-def infer_len(node: nodes.Call, context: InferenceContext | None = None) -> nodes.Const:
+def infer_len(
+    node: nodes.Call, context: InferenceContext | None = None
+) -> nodes.Const | Instance:
     """Infer length calls.
 
     :param node: len call to infer
@@ -896,7 +919,19 @@ def infer_len(node: nodes.Call, context: InferenceContext | None = None) -> node
     try:
         return nodes.Const(helpers.object_len(argument_node, context=context))
     except (AstroidTypeError, InferenceError) as exc:
-        raise UseInferenceDefault(str(exc)) from exc
+        # The length of an unknown value, or of a builtin container whose
+        # content is unknown, is unknown: but len() always gives an int.
+        inferred = util.safe_infer(argument_node, context)
+        if not (
+            isinstance(inferred, util.UninferableBase)
+            or (
+                isinstance(inferred, Instance)
+                and inferred._proxied.root().name == "builtins"
+                and "__len__" in inferred._proxied.locals
+            )
+        ):
+            raise UseInferenceDefault(str(exc)) from exc
+        return AstroidManager().builtins_module["int"].instantiate_class()
 
 
 def infer_str(node: nodes.Call, context: InferenceContext | None = None) -> nodes.Const:

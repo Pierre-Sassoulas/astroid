@@ -1641,6 +1641,18 @@ class FunctionDef(
                     yield util.Uninferable
                 return
 
+            # Brains give some builtin methods an annotated placeholder body,
+            # like in a stub: the call gives an instance of the annotated type.
+            if (
+                self.returns is not None
+                and self.root().name == "builtins"
+                and self._is_stub_placeholder_body(self.body)
+            ):
+                yield from protocols.infer_instance_from_annotation(
+                    self.returns, ctx=context
+                )
+                return
+
             if self.body:
                 # A body that is only ``...`` is a placeholder, like ``pass``:
                 # it does not mean the function returns ``None``.

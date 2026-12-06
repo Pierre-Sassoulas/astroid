@@ -25,6 +25,7 @@ from astroid.exceptions import (
     InferenceError,
     NoDefault,
 )
+from astroid.manager import AstroidManager
 from astroid.nodes import node_classes
 from astroid.typing import (
     ConstFactoryResult,
@@ -97,6 +98,117 @@ BIN_OP_IMPL = {
 }
 for _KEY, _IMPL in list(BIN_OP_IMPL.items()):
     BIN_OP_IMPL[_KEY + "="] = _IMPL
+
+
+# Typed unknowns ##############################################################
+#
+# An ``Instance`` of one of these builtin classes is a value whose type is known
+# but whose value is not ("some int"), e.g. the result of ``int(s)``. Operations
+# on them are run on a sample value of each type, to get the type of the result.
+_SCALAR_SAMPLES: dict[str, object] = {
+    "bool": True,
+    "int": 1,
+    "float": 1.0,
+    "complex": 1j,
+    "str": "a",
+    "bytes": b"a",
+}
+_SCALAR_QNAMES = frozenset(f"builtins.{name}" for name in _SCALAR_SAMPLES)
+# The type of ``x ** y`` depends on the sign of ``y`` (``2 ** -1`` is a float).
+_VALUE_DEPENDENT_OPERATORS = frozenset(("**", "**="))
+_SAMPLE_COMPARE_OPS: dict[str, Callable[[Any, Any], Any]] = {
+    "<": operator_mod.lt,
+    "<=": operator_mod.le,
+    ">": operator_mod.gt,
+    ">=": operator_mod.ge,
+    "in": lambda a, b: a in b,
+    "not in": lambda a, b: a not in b,
+}
+
+
+def is_typed_unknown(node: InferenceResult) -> bool:
+    """Whether ``node`` is a builtin scalar whose type is known but not its value."""
+    # Not isinstance(): Const and the container nodes subclass Instance too.
+    # pylint: disable-next=unidiomatic-typecheck
+    return type(node) is bases.Instance and node.qname() in _SCALAR_QNAMES
+
+
+def _scalar_sample(node: InferenceResult) -> object:
+    """A sample value of the type of ``node``, or ``None`` if it is not a scalar."""
+    if is_typed_unknown(node):
+        return _SCALAR_SAMPLES[node._proxied.name]
+    if isinstance(node, nodes.Const):
+        return _SCALAR_SAMPLES.get(type(node.value).__name__)
+    return None
+
+
+def _typed_unknown_of(sample: object) -> bases.Instance:
+    builtins = AstroidManager().builtins_module
+    return builtins[type(sample).__name__].instantiate_class()
+
+
+def typed_unknown_binary_op(
+    left: InferenceResult, operator: str, right: InferenceResult
+) -> InferenceResult | None:
+    """Infer ``left <operator> right`` when an operand is a typed unknown.
+
+    Return ``None`` when this does not apply, ``Uninferable`` when the type of the
+    result cannot be known, and ``NotImplemented`` as a ``Const`` when the
+    operation is not supported by these types.
+    """
+    if not (is_typed_unknown(left) or is_typed_unknown(right)):
+        return None
+    left_sample = _scalar_sample(left)
+    if isinstance(left_sample, (str, bytes)) and operator in {"%", "%="}:
+        # Formatting gives a str (or bytes) whatever the arguments are.
+        return _typed_unknown_of(left_sample)
+    right_sample = _scalar_sample(right)
+    if left_sample is None or right_sample is None:
+        return None
+    if operator in _VALUE_DEPENDENT_OPERATORS:
+        return util.Uninferable
+    try:
+        result = BIN_OP_IMPL[operator](left_sample, right_sample)
+    except TypeError:
+        return nodes.Const(NotImplemented)
+    return _typed_unknown_of(result)
+
+
+def typed_unknown_unary_op(
+    operand: InferenceResult, operator: str
+) -> bases.Instance | None:
+    """Infer ``<operator> operand`` when the operand is a typed unknown.
+
+    Return ``None`` when this does not apply. Raise ``TypeError`` when the
+    operation is not supported by this type.
+    """
+    if not is_typed_unknown(operand):
+        return None
+    return _typed_unknown_of(_UNARY_OPERATORS[operator](_scalar_sample(operand)))
+
+
+def typed_unknown_compare(
+    left_values: Sequence[InferenceResult],
+    operator: str,
+    right_values: Sequence[InferenceResult],
+) -> bool:
+    """Whether the comparison certainly gives a bool whose value is unknown.
+
+    This is the case when every operand is a builtin scalar, at least one of them
+    is a typed unknown, and the comparison is supported by their types.
+    """
+    if not any(map(is_typed_unknown, itertools.chain(left_values, right_values))):
+        return False
+    for left, right in itertools.product(left_values, right_values):
+        left_sample, right_sample = _scalar_sample(left), _scalar_sample(right)
+        if left_sample is None or right_sample is None:
+            return False
+        if operator in _SAMPLE_COMPARE_OPS:
+            try:
+                _SAMPLE_COMPARE_OPS[operator](left_sample, right_sample)
+            except TypeError:
+                return False
+    return True
 
 
 # Size above which inference does not build a str, bytes, int, list or tuple
