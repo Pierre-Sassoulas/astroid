@@ -882,6 +882,23 @@ def _infer_decorator_callchain(node):
     return None
 
 
+def _is_in_default_value(function: Lambda | FunctionDef, node: LookupMixIn) -> bool:
+    """Whether the node is, or is nested in, the default value of an argument.
+
+    Default values are evaluated in the scope enclosing the function.
+    """
+    args = function.args
+    defaults = (*(args.defaults or ()), *(args.kw_defaults or ()))
+    if not defaults:
+        return False
+    child: NodeNG = node
+    while (parent := child.parent) is not args:
+        if parent is None or parent is function:
+            return False
+        child = parent
+    return any(child is default for default in defaults)
+
+
 class Lambda(_base_nodes.FilterStmtsBaseNode, LocalsDictNodeNG):
     """Class representing an :class:`ast.Lambda` node.
 
@@ -1008,9 +1025,7 @@ class Lambda(_base_nodes.FilterStmtsBaseNode, LocalsDictNodeNG):
             given name according to the scope where it has been found (locals,
             globals or builtin).
         """
-        if (self.args.defaults and node in self.args.defaults) or (
-            self.args.kw_defaults and node in self.args.kw_defaults
-        ):
+        if _is_in_default_value(self, node):
             if not self.parent:
                 raise ParentMissingError(target=self)
             frame = self.parent.frame()
@@ -1705,9 +1720,7 @@ class FunctionDef(
             if self.parent and isinstance(frame := self.parent.frame(), ClassDef):
                 return self, [frame]
 
-        if (self.args.defaults and node in self.args.defaults) or (
-            self.args.kw_defaults and node in self.args.kw_defaults
-        ):
+        if _is_in_default_value(self, node):
             if not self.parent:
                 raise ParentMissingError(target=self)
             frame = self.parent.frame()

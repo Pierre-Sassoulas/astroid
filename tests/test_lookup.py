@@ -287,6 +287,68 @@ class LookupTest(resources.SysPathSetup, unittest.TestCase):
         for name in names:
             self.assertRaises(NameInferenceError, name.inferred)
 
+    def test_names_nested_in_default_values(self) -> None:
+        """Default values are evaluated in the scope enclosing the function."""
+        astroid = builder.parse("""
+            fruit = "module"
+
+            class Basket:
+                fruit = "class"
+
+                def method(self, arg1=[fruit], /, arg2=fruit.upper(), *, arg3, arg4=(fruit,)):
+                    fruit = "method"
+                    return fruit
+
+                attr = lambda self, arg1=[fruit], *, arg2={fruit: 1}: (fruit := "lambda")
+
+                def comprehension(self, arg1=[item for item in fruit]):
+                    fruit = "comprehension"
+
+            def function(arg1=[fruit], *, arg2=(fruit,)):
+                fruit = "function"
+
+            def annotated(arg1: fruit, arg2=1):
+                pass
+
+            def no_default(arg1):
+                fruit = "no default"
+                return fruit
+            """)
+        names = [n for n in astroid.nodes_of_class(nodes.Name) if n.name == "fruit"]
+        found = [
+            (name.scope().name, name.lookup("fruit")[1][0].parent.value.value)
+            for name in names
+        ]
+        self.assertEqual(
+            found,
+            [
+                ("method", "class"),
+                ("method", "class"),
+                ("method", "class"),
+                ("method", "method"),
+                ("<lambda>", "class"),
+                ("<lambda>", "class"),
+                ("<listcomp>", "class"),
+                ("function", "module"),
+                ("function", "module"),
+                ("annotated", "module"),
+                ("no_default", "no default"),
+            ],
+        )
+
+    def test_scope_lookup_from_node_outside_of_function(self) -> None:
+        astroid = builder.parse("""
+            fruit = "module"
+            print(fruit)
+
+            def function(arg1=[fruit]):
+                fruit = "function"
+            """)
+        name = next(astroid.nodes_of_class(nodes.Name))
+        scope, stmts = astroid["function"].scope_lookup(name, "fruit")
+        self.assertIs(scope, astroid["function"])
+        self.assertEqual([stmt.lineno for stmt in stmts], [6])
+
     def test_class_in_function(self) -> None:
         # Function variables are available within classes, including methods
         astroid = builder.parse("""
