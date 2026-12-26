@@ -3039,7 +3039,42 @@ class If(_base_nodes.MultiLineWithElseBlockNode, _base_nodes.Statement):
         yield from self.orelse
 
     def has_elif_block(self) -> bool:
-        return len(self.orelse) == 1 and isinstance(self.orelse[0], If)
+        """Whether this ``if`` statement is followed by an ``elif`` branch.
+
+        The syntax tree stores an ``elif`` as an :class:`If` node that is the
+        only statement of ``orelse``, exactly like an ``if`` alone in an
+        ``else:`` block. The column tells them apart: an ``elif`` starts at the
+        ``elif`` keyword, which is never indented deeper than its ``if``, while
+        a statement of an ``else:`` block always is.
+
+        Nodes without a position, which were not built from source code, are
+        considered to use ``elif``.
+
+        :returns: Whether the ``orelse`` of this statement is an ``elif`` branch.
+        """
+        if len(self.orelse) != 1:
+            return False
+        orelse = self.orelse[0]
+        if not isinstance(orelse, If):
+            return False
+        if self.col_offset is None or orelse.col_offset is None:
+            return True
+        return orelse.col_offset <= self.col_offset
+
+    def is_elif(self) -> bool:
+        """Whether this node is an ``elif`` branch of its parent ``if`` statement.
+
+        An ``if`` alone in an ``else:`` block is not an ``elif`` branch, see
+        :meth:`has_elif_block`.
+
+        :returns: Whether this node was written with the ``elif`` keyword.
+        """
+        parent = self.parent
+        return (
+            isinstance(parent, If)
+            and parent.has_elif_block()
+            and parent.orelse[0] is self
+        )
 
     def _get_yield_nodes_skip_functions(self):
         """An If node can contain a Yield node in the test"""

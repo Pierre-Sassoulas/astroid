@@ -533,6 +533,123 @@ class IfNodeTest(_NodeTest):
         self.assertEqual(self.astroid.body[4].block_range(32), (32, 33))
         self.assertEqual(self.astroid.body[4].block_range(33), (33, 33))
 
+    def test_has_elif_block(self) -> None:
+        if_, if_else, if_elif, if_elif_elif_else, if_elif_else = self.astroid.body
+        self.assertFalse(if_.has_elif_block())
+        self.assertFalse(if_else.has_elif_block())
+        self.assertTrue(if_elif.has_elif_block())
+        self.assertFalse(if_elif.orelse[0].has_elif_block())
+        self.assertTrue(if_elif_elif_else.has_elif_block())
+        self.assertTrue(if_elif_elif_else.orelse[0].has_elif_block())
+        self.assertFalse(if_elif_elif_else.orelse[0].orelse[0].has_elif_block())
+        self.assertTrue(if_elif_else.has_elif_block())
+        self.assertFalse(if_elif_else.orelse[0].has_elif_block())
+
+    def test_is_elif(self) -> None:
+        for stmt in self.astroid.body:
+            self.assertFalse(stmt.is_elif())
+        _, _, if_elif, if_elif_elif_else, if_elif_else = self.astroid.body
+        self.assertTrue(if_elif.orelse[0].is_elif())
+        self.assertTrue(if_elif_elif_else.orelse[0].is_elif())
+        self.assertTrue(if_elif_elif_else.orelse[0].orelse[0].is_elif())
+        self.assertTrue(if_elif_else.orelse[0].is_elif())
+
+    def test_if_alone_in_else_block_is_not_elif(self) -> None:
+        code = """
+            if 1:
+                pass
+            else:
+                if 2:
+                    pass
+                elif 3:
+                    pass
+                else:
+                    if 4:
+                        pass
+        """
+        for indented_code in (code, code.replace("    ", "\t")):
+            outer = builder.parse(indented_code).body[0]
+            inner = outer.orelse[0]
+            self.assertFalse(outer.has_elif_block())
+            self.assertFalse(inner.is_elif())
+            self.assertTrue(inner.has_elif_block())
+            self.assertTrue(inner.orelse[0].is_elif())
+            self.assertFalse(inner.orelse[0].has_elif_block())
+            self.assertFalse(inner.orelse[0].orelse[0].is_elif())
+            self.assertEqual(outer.as_string().strip(), textwrap.dedent(code).strip())
+
+    def test_several_statements_in_else_block_are_not_elif(self) -> None:
+        outer = builder.parse("""
+            if 1:
+                pass
+            else:
+                if 2:
+                    pass
+                if 3:
+                    pass
+                elif 4:
+                    pass
+        """).body[0]
+        first, second = outer.orelse
+        self.assertFalse(outer.has_elif_block())
+        self.assertFalse(first.is_elif())
+        self.assertFalse(second.is_elif())
+        self.assertTrue(second.has_elif_block())
+        self.assertTrue(second.orelse[0].is_elif())
+
+    def test_if_not_in_orelse_of_an_if_is_not_elif(self) -> None:
+        module = builder.parse("""
+            def func():
+                if 1:
+                    if 2:
+                        pass
+                elif 3:
+                    pass
+
+            for _ in ():
+                pass
+            else:
+                if 4:
+                    pass
+
+            while 5:
+                pass
+            else:
+                if 6:
+                    pass
+
+            try:
+                pass
+            except ValueError:
+                pass
+            else:
+                if 7:
+                    pass
+        """)
+        in_function = module.body[0].body[0]
+        self.assertFalse(in_function.is_elif())
+        self.assertTrue(in_function.has_elif_block())
+        self.assertFalse(in_function.body[0].is_elif())
+        self.assertTrue(in_function.orelse[0].is_elif())
+        for stmt in module.body[1:]:
+            self.assertFalse(stmt.orelse[0].is_elif())
+            self.assertFalse(stmt.orelse[0].has_elif_block())
+
+    def test_elif_without_position(self) -> None:
+        """Nodes that were not built from source code are considered as ``elif``."""
+        for outer_col_offset, inner_col_offset in ((None, None), (0, None), (None, 4)):
+            outer = nodes.If(
+                None, outer_col_offset, None, end_lineno=None, end_col_offset=None
+            )
+            inner = nodes.If(
+                None, inner_col_offset, outer, end_lineno=None, end_col_offset=None
+            )
+            outer.postinit(nodes.Const(1, parent=outer), [], [inner])
+            inner.postinit(nodes.Const(2, parent=inner), [], [])
+            self.assertTrue(outer.has_elif_block())
+            self.assertTrue(inner.is_elif())
+            self.assertEqual(outer.as_string(), "if 1:\n    \nelif 2:\n    ")
+
 
 class TryNodeTest(_NodeTest):
     CODE = """
