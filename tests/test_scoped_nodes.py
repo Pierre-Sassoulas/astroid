@@ -2121,6 +2121,24 @@ class ClassNodeTest(ModuleLoader, unittest.TestCase):
         cls = module["B"]
         self.assertEqual(util.Uninferable, next(cls.igetattr("foo")))
 
+    def test_metaclass_lookup_no_inferable_value(self) -> None:
+        """``getattr`` used to raise a bare ``InferenceError``."""
+        module = builder.parse("""
+        class Metaclass(type):
+            for __reversed__ in unknown:
+                pass
+            with unknown() as foo:
+                pass
+
+        class B(metaclass=Metaclass): pass
+        """)
+        cls = module["B"]
+        for name in ("__reversed__", "foo"):
+            self.assertEqual(cls.getattr(name), [util.Uninferable])
+            self.assertEqual(list(cls.igetattr(name)), [util.Uninferable])
+        with self.assertRaises(AttributeInferenceError):
+            cls.getattr("missing")
+
     def test_metaclass_lookup(self) -> None:
         module = builder.parse("""
         class Metaclass(type):

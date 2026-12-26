@@ -2364,9 +2364,8 @@ class ClassDef(
 
         This method doesn't look in the ``instance_attrs`` dictionary
         since it is done by an :class:`~astroid.Instance` proxy at inference time.
-        It may return an :obj:`~astroid.Uninferable` object if
-        the attribute has not been
-        found, but a ``__getattr__`` or ``__getattribute__`` method is defined.
+        The attributes found in the metaclass are inferred: one of them
+        is an :obj:`~astroid.Uninferable` object if its value cannot be inferred.
         If ``class_context`` is given, then it is considered that the
         attribute is accessed from a class context,
         e.g. ClassDef.attribute, otherwise it might have been accessed
@@ -2380,7 +2379,7 @@ class ClassDef(
 
         :returns: The attribute.
 
-        :raises AttributeInferenceError: If the attribute cannot be inferred.
+        :raises AttributeInferenceError: If the attribute cannot be found.
         """
         if not name:
             raise AttributeInferenceError(target=self, attribute=name, context=context)
@@ -2437,7 +2436,14 @@ class ClassDef(
         except AttributeInferenceError:
             return
 
-        for attr in bases._infer_stmts(attrs, context, frame=cls):
+        try:
+            inferred = list(bases._infer_stmts(attrs, context, frame=cls))
+        except InferenceError:
+            # The metaclass defines the attribute, but none of its values
+            # can be inferred.
+            inferred = [util.Uninferable]
+
+        for attr in inferred:
             if not isinstance(attr, FunctionDef):
                 yield attr
                 continue
