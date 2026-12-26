@@ -212,6 +212,16 @@ class InconsistentMroError(MroError):
     """Error raised when a class's MRO is inconsistent."""
 
 
+class _SlotsMroError(MroError, NotImplementedError):
+    """Error raised by ``ClassDef.slots()`` when the MRO of the class is unknown.
+
+    ``slots()`` used to raise a bare ``NotImplementedError``, this class keeps the
+    callers that catch it working.
+    """
+
+    # TODO: 5.0: Remove this class, ``slots()`` can raise the original MroError
+
+
 class SuperError(ResolveError):
     """Error raised when there is a problem with a *super* call.
 

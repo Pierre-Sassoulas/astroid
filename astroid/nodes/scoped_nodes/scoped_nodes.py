@@ -36,6 +36,7 @@ from astroid.exceptions import (
     ParentMissingError,
     StatementMissing,
     TooManyLevelsError,
+    _SlotsMroError,
 )
 from astroid.interpreter.dunder_lookup import lookup
 from astroid.interpreter.objectmodel import ClassModel, FunctionModel, ModuleModel
@@ -2841,13 +2842,7 @@ class ClassDef(
     # Cached, because inferring them all the time is expensive
     @cached_property
     def _all_slots(self) -> list[node_classes.Const] | None:
-        """Get all the slots for this node.
-
-        :returns: The names of slots for this class.
-            If the class doesn't define any slot, through the ``__slots__``
-            variable, then this function will return a None.
-            Also, it will return None in the case the slots were not inferred.
-        """
+        """Get all the slots for this node, see :meth:`slots`."""
 
         def grouped_slots(
             mro: list[ClassDef],
@@ -2856,10 +2851,7 @@ class ClassDef(
                 # Not interested in object, since it can't have slots.
                 if cls.qname() == "builtins.object":
                     continue
-                try:
-                    cls_slots = cls._slots()
-                except NotImplementedError:
-                    continue
+                cls_slots = cls._slots()
                 if cls_slots is not None:
                     yield from cls_slots
                 else:
@@ -2868,9 +2860,7 @@ class ClassDef(
         try:
             mro = self.mro()
         except MroError as e:
-            raise NotImplementedError(
-                "Cannot get slots while parsing mro fails."
-            ) from e
+            raise _SlotsMroError(e.message, e.mros, e.cls, e.context) from e
 
         slots = list(grouped_slots(mro))
         if not all(slot is not None for slot in slots):
@@ -2878,7 +2868,16 @@ class ClassDef(
 
         return sorted(set(slots), key=lambda item: item.value)
 
-    def slots(self):
+    def slots(self) -> list[node_classes.Const] | None:
+        """Get all the slots for this node.
+
+        :returns: The names of slots for this class.
+            If the class doesn't define any slot, through the ``__slots__``
+            variable, then this function will return a None.
+            Also, it will return None in the case the slots were not inferred.
+
+        :raises MroError: If the MRO of the class cannot be computed.
+        """
         return self._all_slots
 
     def _inferred_bases(

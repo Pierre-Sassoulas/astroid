@@ -2842,8 +2842,25 @@ def test_slots_duplicate_bases_issue_1089() -> None:
             class First(object, object): #@
                 pass
         """)
-    with pytest.raises(NotImplementedError):
+    with pytest.raises(MroError) as excinfo:
         astroid["First"].slots()
+    assert isinstance(excinfo.value.__cause__, DuplicateBasesError)
+    assert excinfo.value.cls is astroid["First"]
+    assert str(excinfo.value) == str(excinfo.value.__cause__)
+    # Callers written for astroid < 4.5 catch ``NotImplementedError``.
+    assert isinstance(excinfo.value, NotImplementedError)
+
+
+def test_slots_inconsistent_mro() -> None:
+    astroid = builder.parse("""
+        class A: pass
+        class B(A): pass
+        class C(A, B):
+            __slots__ = ("a",)
+    """)
+    with pytest.raises(MroError) as excinfo:
+        astroid["C"].slots()
+    assert isinstance(excinfo.value.__cause__, InconsistentMroError)
 
 
 def test_classdef_repr_tree_ast_state() -> None:
