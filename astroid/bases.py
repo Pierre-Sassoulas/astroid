@@ -12,7 +12,7 @@ import collections
 import collections.abc
 import copy
 from collections.abc import Iterable, Iterator
-from typing import TYPE_CHECKING, Any, Literal
+from typing import TYPE_CHECKING, Any, Literal, NoReturn
 
 from astroid import decorators, nodes
 from astroid.context import (
@@ -736,7 +736,7 @@ class Generator(BaseInstance):
 
     def __init__(
         self,
-        parent: nodes.FunctionDef,
+        parent: nodes.FunctionDef | nodes.GeneratorExp,
         generator_initial_context: InferenceContext | None = None,
     ) -> None:
         super().__init__()
@@ -751,6 +751,16 @@ class Generator(BaseInstance):
 
     def callable(self) -> Literal[False]:
         return False
+
+    def getitem(
+        self, index: nodes.Const, context: InferenceContext | None = None
+    ) -> NoReturn:
+        # Without this, the lookup is proxied to the class, which is subscriptable.
+        raise AstroidTypeError(
+            f"{self.display_type()!r} object is not subscriptable",
+            node=self,
+            context=context,
+        )
 
     def pytype(self) -> str:
         return "builtins.generator"

@@ -790,9 +790,11 @@ class GeneratorBaseModel(FunctionModel, ContextManagerModel):
 
     @property
     def attr___doc__(self):
+        # A generator expression has no docstring, unlike a generator function.
+        parent = self._instance.parent
+        doc_node = parent.doc_node if isinstance(parent, nodes.FunctionDef) else None
         return node_classes.Const(
-            value=getattr(self._instance.parent.doc_node, "value", None),
-            parent=self._instance,
+            value=getattr(doc_node, "value", None), parent=self._instance
         )
 
 

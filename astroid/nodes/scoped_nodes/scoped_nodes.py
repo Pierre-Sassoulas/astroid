@@ -610,6 +610,21 @@ class __SyntheticRoot(Module):
 SYNTHETIC_ROOT = __SyntheticRoot()
 
 
+def _runs_asynchronously(node: NodeNG) -> bool:
+    """Whether running the node awaits something in the scope the node is in."""
+    if isinstance(node, node_classes.Await):
+        return True
+    if isinstance(node, node_classes.Comprehension) and node.is_async:
+        return True
+    if isinstance(node, Lambda):
+        # The body of a function runs in its own scope, later.
+        return False
+    if isinstance(node, GeneratorExp):
+        # Only the first iterable is evaluated right away, in this scope.
+        return _runs_asynchronously(node.generators[0].iter)
+    return any(_runs_asynchronously(child) for child in node.get_children())
+
+
 class GeneratorExp(ComprehensionScope):
     """Class representing an :class:`ast.GeneratorExp` node.
 
@@ -624,6 +639,13 @@ class GeneratorExp(ComprehensionScope):
     name = "<genexpr>"
     elt: NodeNG
     """The element that forms the output of the expression."""
+
+    decorators: None = None
+    """A generator expression cannot be decorated.
+
+    The generator it builds has it for parent, like the generator a function
+    builds has the function for parent, which can be decorated.
+    """
 
     def __init__(
         self,
@@ -664,6 +686,36 @@ class GeneratorExp(ComprehensionScope):
         yield self.elt
 
         yield from self.generators
+
+    def is_async(self) -> bool:
+        """Whether this is an asynchronous generator expression.
+
+        That is the case when it contains an ``async for`` clause or an
+        ``await`` expression. The first iterable does not count, as it is
+        evaluated in the enclosing scope.
+        """
+        first, *others = self.generators
+        return first.is_async or any(
+            _runs_asynchronously(node) for node in (self.elt, *first.ifs, *others)
+        )
+
+    def infer_yield_result(
+        self, context: InferenceContext | None = None
+    ) -> Iterator[InferenceResult]:
+        """Infer what the generator expression yields when iterated.
+
+        :returns: What the generator expression yields
+        """
+        yield from self.elt.infer(context=context)
+
+    def _infer(
+        self, context: InferenceContext | None = None
+    ) -> Generator[bases.Generator]:
+        """A generator expression builds a generator, whose items are not inferred."""
+        if self.is_async():
+            yield bases.AsyncGenerator(self)
+        else:
+            yield bases.Generator(self)
 
 
 class DictComp(ComprehensionScope):

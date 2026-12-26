@@ -30,6 +30,7 @@ from astroid import (
 from astroid import decorators as decoratorsmod
 from astroid.arguments import CallSite
 from astroid.bases import (
+    AsyncGenerator,
     BoundMethod,
     Generator,
     Instance,
@@ -3214,6 +3215,144 @@ class InferenceTest(resources.SysPathSetup, unittest.TestCase):
     def test_genexpr_bool_value(self) -> None:
         node = extract_node("""(x for x in range(10))""")
         self.assertTrue(node.bool_value())
+
+    def test_generator_expression_infers_to_generator(self) -> None:
+        node = extract_node("(x for x in range(10))")
+        inferred = node.inferred()
+        assert len(inferred) == 1
+        generator = inferred[0]
+        assert isinstance(generator, Generator)
+        assert not isinstance(generator, AsyncGenerator)
+        assert generator.parent is node
+        assert node.decorators is None
+        assert generator.pytype() == "builtins.generator"
+        assert generator.display_type() == "Generator"
+        assert generator.bool_value() is True
+        assert generator.callable() is False
+
+    def test_generator_expression_through_name_and_call(self) -> None:
+        name, call = extract_node("""
+        def build(values):
+            return (x for x in values)
+        generator = (x for x in range(10))
+        generator  #@
+        build([1, 2])  #@
+        """)
+        for node in (name, call):
+            inferred = node.inferred()
+            assert len(inferred) == 1
+            assert isinstance(inferred[0], Generator)
+            assert not isinstance(inferred[0], AsyncGenerator)
+            assert isinstance(inferred[0].parent, nodes.GeneratorExp)
+
+    def test_generator_expression_attributes(self) -> None:
+        send, name, doc, missing = extract_node("""
+        (x for x in range(10)).send  #@
+        (x for x in range(10)).__name__  #@
+        (x for x in range(10)).__doc__  #@
+        (x for x in range(10)).append  #@
+        """)
+        inferred = send.inferred()
+        assert len(inferred) == 1
+        assert isinstance(inferred[0], BoundMethod)
+        assert inferred[0].name == "send"
+        assert [const.value for const in name.inferred()] == ["<genexpr>"]
+        assert [const.value for const in doc.inferred()] == [None]
+        with pytest.raises(InferenceError):
+            missing.inferred()
+
+    def test_generator_expression_yield_types(self) -> None:
+        node = extract_node("(x for x in (1, 2))")
+        generator = next(node.infer())
+        assert isinstance(generator, Generator)
+        assert [const.value for const in generator.infer_yield_types()] == [1, 2]
+
+    def test_generator_expression_items_stay_unknown(self) -> None:
+        """The items are not evaluated, so nothing is deduced from them."""
+        first, starred, target, managed = extract_node("""
+        first, second = (x for x in (1, 2))
+        head, *tail = (x for x in (1, 2))
+        first  #@
+        tail  #@
+        for item in (x for x in (1, 2)):
+            item  #@
+        with (x for x in (1, 2)) as managed:
+            managed  #@
+        """)
+        for node in (first, starred, target, managed):
+            assert node.inferred() == [util.Uninferable]
+        for code, pytype in (
+            ("list(x for x in (1, 2))", "builtins.list"),
+            ("tuple(x for x in (1, 2))", "builtins.tuple"),
+            ("set(x for x in (1, 2))", "builtins.set"),
+            ("dict((x, x) for x in (1, 2))", "builtins.dict"),
+        ):
+            inferred = extract_node(code).inferred()
+            assert len(inferred) == 1
+            assert isinstance(inferred[0], Instance)
+            assert inferred[0].pytype() == pytype
+
+    def test_generator_is_not_subscriptable(self) -> None:
+        """The subscript is not looked up on the class, where it is valid."""
+        subscripts = extract_node("""
+        def build():
+            yield 1
+        (x for x in (1, 2))[0]  #@
+        build()[0]  #@
+        async def main(values):
+            (x async for x in values)[0]  #@
+        """)
+        for node in subscripts:
+            with pytest.raises(InferenceError):
+                node.inferred()
+        first = extract_node("""
+        def build():
+            yield 1
+            yield 2
+        first, second = build()
+        first  #@
+        """)
+        assert first.inferred() == [util.Uninferable]
+
+    def test_async_generator_expression(self) -> None:
+        for code in (
+            "(x async for x in values)",
+            "(x for x in values async for y in x)",
+            "(await x for x in values)",
+            "(x for x in values if await x)",
+            "(x for x in values for y in await x)",
+            "(x for x in values for y in x if await y)",
+            "([y async for y in x] for x in values)",
+            "((y for y in await x) for x in values)",
+        ):
+            node = extract_node(f"async def main(values):\n    {code}  #@")
+            assert isinstance(node, nodes.GeneratorExp)
+            assert node.is_async(), code
+            inferred = node.inferred()
+            assert len(inferred) == 1
+            assert isinstance(inferred[0], AsyncGenerator)
+            assert inferred[0].pytype() == "builtins.async_generator"
+            assert inferred[0].bool_value() is True
+        method = extract_node("""
+        async def main(values):
+            (x async for x in values).__anext__  #@
+        """)
+        assert [bound.name for bound in method.inferred()] == ["__anext__"]
+
+    def test_generator_expression_awaiting_in_another_scope(self) -> None:
+        for code in (
+            # The first iterable is evaluated in the enclosing scope.
+            "(x for x in await values)",
+            # The nested generator expression is the asynchronous one.
+            "((await y for y in x) for x in values)",
+            "((y async for y in x) for x in values)",
+        ):
+            node = extract_node(f"async def main(values):\n    {code}  #@")
+            assert isinstance(node, nodes.GeneratorExp)
+            assert not node.is_async(), code
+            assert not isinstance(next(node.infer()), AsyncGenerator)
+        node = extract_node("(lambda: x for x in values)")
+        assert not node.is_async()
 
     def test_name_bool_value(self) -> None:
         node = extract_node("""
