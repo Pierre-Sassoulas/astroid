@@ -866,22 +866,12 @@ class TreeRebuilder:
             end_col_offset=node.end_col_offset,
             parent=parent,
         )
-        metaclass = None
-        for keyword in node.keywords:
-            if keyword.arg == "metaclass":
-                metaclass = self.visit(keyword, newnode).value
-                break
         decorators = self.visit_decorators(node, newnode)
         newnode.postinit(
             [self.visit(child, newnode) for child in node.bases],
             [self.visit(child, newnode) for child in node.body],
             decorators,
-            metaclass=metaclass,
-            keywords=[
-                self.visit(kwd, newnode)
-                for kwd in node.keywords
-                if kwd.arg != "metaclass"
-            ],
+            keywords=[self.visit(kwd, newnode) for kwd in node.keywords],
             position=self._get_position_info(node, newnode),
             doc_node=self.visit(doc_ast_node, newnode),
             type_params=(

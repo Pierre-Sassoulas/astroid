@@ -2360,14 +2360,63 @@ class ClassNodeTest(ModuleLoader, unittest.TestCase):
         """
         astroid = builder.parse(data, __name__)
         cls = astroid["TestKlass"]
-        self.assertEqual(len(cls.keywords), 2)
-        self.assertEqual([x.arg for x in cls.keywords], ["foo", "bar"])
+        assert [x.arg for x in cls.keywords] == ["metaclass", "foo", "bar"]
         children = list(cls.get_children())
-        assert len(children) == 4
-        assert isinstance(children[1], nodes.Keyword)
-        assert isinstance(children[2], nodes.Keyword)
-        assert children[1].arg == "foo"
-        assert children[2].arg == "bar"
+        assert len(children) == 5
+        assert children[1:4] == cls.keywords
+
+    def test_metaclass_keyword_is_a_child(self) -> None:
+        """The metaclass expression is visited like the other class keywords."""
+        cls = builder.extract_node("""
+            class Child(Parent, arg1=Value, metaclass=make(Meta)):  #@
+                pass
+        """)
+        assert isinstance(cls, nodes.ClassDef)
+        assert [child.as_string() for child in cls.get_children()] == [
+            "Parent",
+            "arg1=Value",
+            "metaclass=make(Meta)",
+            "pass",
+        ]
+        names = [name.name for name in cls.nodes_of_class(nodes.Name)]
+        assert names == ["Parent", "Value", "make", "Meta"]
+        keyword = cls.keywords[1]
+        assert keyword.parent is cls
+        assert cls._metaclass is keyword.value
+        assert keyword.value.parent is keyword
+
+    def test_metaclass_expression_without_keyword(self) -> None:
+        cls = builder.extract_node("""
+            class Meta(type):
+                pass
+            class Other(type):
+                pass
+            class NoKeyword:  #@
+                pass
+            class OtherKeyword(arg1=1):  #@
+                pass
+            class WithKeyword(metaclass=Meta):  #@
+                pass
+        """)
+        no_keyword, other_keyword, with_keyword = cls
+        assert no_keyword._metaclass is None
+        assert other_keyword._metaclass is None
+        assert other_keyword.declared_metaclass() is None
+
+        module = with_keyword.root()
+        assert with_keyword.declared_metaclass() is module["Meta"]
+        # A node set explicitly, as brains do, wins over the keyword.
+        other = extract_node("Other")
+        other.parent = with_keyword
+        with_keyword._metaclass = other
+        assert with_keyword._metaclass is other
+        assert with_keyword.declared_metaclass() is module["Other"]
+        with_keyword._metaclass = None
+        assert with_keyword.declared_metaclass() is module["Meta"]
+
+        no_keyword._metaclass = other
+        assert no_keyword.declared_metaclass() is module["Other"]
+        assert no_keyword.keywords == []
 
     def test_kite_graph(self) -> None:
         data = """

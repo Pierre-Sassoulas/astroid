@@ -189,7 +189,12 @@ class AsStringVisitor:
         decorate = node.decorators.accept(self) if node.decorators else ""
         type_params = self._handle_type_params(node.type_params)
         args = [n.accept(self) for n in node.bases]
-        if node._metaclass and not node.has_metaclass_hack():
+        if (
+            node._metaclass
+            and not node.has_metaclass_hack()
+            and not any(keyword.arg == "metaclass" for keyword in node.keywords)
+        ):
+            # The metaclass does not come from a keyword of the class.
             args.append("metaclass=" + node._metaclass.accept(self))
         args += [n.accept(self) for n in node.keywords]
         args_str = f"({', '.join(args)})" if args else ""

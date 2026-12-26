@@ -1875,7 +1875,12 @@ class ClassDef(
     """The names of special attributes that this class has."""
 
     _type: Literal["class", "exception", "metaclass"] | None = None
-    _metaclass: NodeNG | None = None
+    _metaclass_node: NodeNG | None = None
+    """The metaclass expression that is not the ``metaclass`` keyword, if any.
+
+    It is the one given to ``postinit`` or set through ``_metaclass``, for
+    example by the brain of ``six.with_metaclass``.
+    """
     _metaclass_hack = False
     hide = False
     type = property(
@@ -1905,7 +1910,8 @@ class ClassDef(
         self.keywords: list[node_classes.Keyword] = []
         """The keywords given to the class definition.
 
-        This is usually for :pep:`3115` style metaclass declaration.
+        This includes the :pep:`3115` style ``metaclass`` keyword, like the
+        ``keywords`` of :class:`ast.ClassDef`.
         """
 
         self.bases: list[SuccessfulInferenceResult] = []
@@ -1989,6 +1995,24 @@ class ClassDef(
         self.position = position
         self.doc_node = doc_node
         self.type_params = type_params or []
+
+    @property
+    def _metaclass(self) -> NodeNG | None:
+        """The expression that gives the metaclass of this class, if any.
+
+        A node set explicitly (by ``postinit`` or by a brain) takes precedence
+        over the value of the ``metaclass`` keyword.
+        """
+        if self._metaclass_node is not None:
+            return self._metaclass_node
+        for keyword in self.keywords:
+            if keyword.arg == "metaclass":
+                return keyword.value
+        return None
+
+    @_metaclass.setter
+    def _metaclass(self, node: NodeNG | None) -> None:
+        self._metaclass_node = node
 
     @cached_property
     def blockstart_tolineno(self) -> int:

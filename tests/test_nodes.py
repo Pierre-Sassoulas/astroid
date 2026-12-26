@@ -196,6 +196,22 @@ def function(var):
             'a module """ docstring',
         )
 
+    def test_class_def_metaclass(self) -> None:
+        """The metaclass is written once, where it is in the source."""
+        first = "class First(Parent, arg1=1, metaclass=Meta, arg2=2):\n    pass"
+        second = "class Second(metaclass=Meta):\n    pass"
+        ast = abuilder.string_build(f"{first}\n{second}\n")
+        assert ast["First"].as_string().strip() == first
+        assert ast["Second"].as_string().strip() == second
+
+    def test_class_def_metaclass_not_from_a_keyword(self) -> None:
+        ast = abuilder.string_build("class First(Parent, arg1=1):\n    pass\n")
+        klass = ast["First"]
+        klass._metaclass = builder.extract_node("Meta")
+        assert klass.as_string().strip() == (
+            "class First(Parent, metaclass=Meta, arg1=1):\n    pass"
+        )
+
     def test_3k_annotations_and_metaclass(self) -> None:
         code = '''
         def function(var: int):

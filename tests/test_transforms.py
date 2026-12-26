@@ -42,6 +42,33 @@ class TestTransforms(unittest.TestCase):
         module = parse(code, apply_transforms=False)
         return self.transformer.visit(module)
 
+    def test_transform_reaches_the_metaclass_of_a_class(self) -> None:
+        def rename(node: nodes.Name) -> nodes.Name:
+            return nodes.Name(
+                "Other",
+                lineno=node.lineno,
+                col_offset=node.col_offset,
+                end_lineno=node.end_lineno,
+                end_col_offset=node.end_col_offset,
+                parent=node.parent,
+            )
+
+        self.transformer.register_transform(
+            nodes.Name, rename, lambda node: node.name == "Meta"
+        )
+        module = self.parse_transform("""
+        class Meta(type):
+            pass
+        class Other(type):
+            pass
+        class Child(metaclass=Meta):
+            pass
+        """)
+
+        child = module["Child"]
+        assert child.as_string().strip() == "class Child(metaclass=Other):\n    pass"
+        assert child.declared_metaclass() is module["Other"]
+
     def test_transform_none_continues_chain(self) -> None:
         original = nodes.Const(1)
 
