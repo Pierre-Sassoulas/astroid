@@ -230,6 +230,20 @@ class ModuleNodeTest(ModuleLoader, unittest.TestCase):
             [i.value for i in basket.igetattr("fruit")], [None, "apple", "banana"]
         )
 
+    def test_module_getattr_keeps_except_handler_names(self) -> None:
+        """Names that only ``except ... as`` handlers bind are still found."""
+        module = builder.parse(
+            """
+            try:
+                pass
+            except ValueError as cat:
+                pass
+            except TypeError as cat:
+                pass
+            """
+        )
+        self.assertEqual(len(module.getattr("cat")), 2)
+
     def test_enum_base_is_not_none(self) -> None:
         """``enum`` sets ``Enum = None`` before it defines the class."""
         child = builder.extract_node("""

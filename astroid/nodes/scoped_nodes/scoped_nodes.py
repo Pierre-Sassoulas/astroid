@@ -384,7 +384,9 @@ class Module(LocalsDictNodeNG):
             # that a later one of the same block replaces is not reachable.
             # Assignments made from another module (``sys.path = []``) can
             # happen at any time, so nothing is removed when there is one.
-            result = _filter_stmts(self, result, self, 0)
+            # Nothing is left of names that only ``except ... as`` handlers bind:
+            # these are kept as they are.
+            result = _filter_stmts(self, result, self, 0) or result
         if result:
             return result
         raise AttributeInferenceError(target=self, attribute=name, context=context)
