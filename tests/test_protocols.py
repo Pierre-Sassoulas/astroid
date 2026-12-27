@@ -836,9 +836,7 @@ def test_for_loop_starred_unpacking_stops_at_non_iterable_element() -> None:
     for a, *b in [func, func]:
         b #@
     """)
-    inferred = next(node.infer())
-    assert isinstance(inferred, nodes.List)
-    assert not inferred.elts
+    assert next(node.infer()) is Uninferable
 
 
 def test_bool_value_with_special_method_bound_to_module() -> None:

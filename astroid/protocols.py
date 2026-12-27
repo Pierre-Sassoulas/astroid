@@ -668,7 +668,7 @@ def type_alias_assigned_stmts(
     not to the aliased value.
     """
     # pylint: disable-next=stop-iteration-return
-    alias_type = next(node_classes.unpack_infer(extract_node("""
+    alias_type = next(node_classes.unpack_infer(_extract_single_node("""
 from typing import TypeAliasType
 TypeAliasType
 """)))

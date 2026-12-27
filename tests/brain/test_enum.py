@@ -856,7 +856,6 @@ class EnumBrainTest(unittest.TestCase):
         assert [key.value for key, _ in members.items] == ["RED"]
 
 
-
 def test_enum_functional_api_with_mapping() -> None:
     node = builder.extract_node("""
     from enum import Enum

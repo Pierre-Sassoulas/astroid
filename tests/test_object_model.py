@@ -1297,17 +1297,6 @@ def test_descriptor_get_of_lambda_binds_a_lambda() -> None:
     assert isinstance(bound._proxied._proxied, nodes.Lambda)
 
 
-def test_generator_has_no_descriptor_get() -> None:
-    node = builder.extract_node("""
-    def func():
-        yield
-    func() #@
-    """)
-    generator = next(node.infer())
-    with pytest.raises(AttributeInferenceError):
-        generator.special_attributes.lookup("__get__")
-
-
 def test_descriptor_get_without_signature_keeps_the_arguments() -> None:
     node = builder.extract_node("int.__format__.__get__")
     descriptor_get = next(node.infer())

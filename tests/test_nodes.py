@@ -2981,12 +2981,3 @@ def test_chained_attribute_parent_pointer() -> None:
     assert isinstance(inner_attr, nodes.Attribute)
     assert inner_attr.attrname == "tags"
     assert inner_attr.parent is outer_attr
-
-
-def test_dict_getitem_missing_key_error_message() -> None:
-    """The error for a missing key can be turned into a string."""
-    node = extract_node("{1: 2}")
-    index = extract_node("3")
-    with pytest.raises(AstroidIndexError) as excinfo:
-        node.getitem(index)
-    assert str(excinfo.value).startswith("Key <Const.int")

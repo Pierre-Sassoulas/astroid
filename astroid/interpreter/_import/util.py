@@ -44,9 +44,8 @@ def is_namespace(modname: str, path: str | None = None) -> bool:
     # not, but requires instead that each single parent ('astroid', 'nodes', etc.)
     # be specced from left to right.
     processed_components: list[str] = []
-    last_submodule_search_locations: list[str] | _NamespacePath | None = (
-        None if path is None else [path]
-    )
+    # A _NamespacePath for namespace packages, which typeshed types as a list
+    last_submodule_search_locations: list[str] | None = None if path is None else [path]
     for component in modname.split("."):
         processed_components.append(component)
         working_modname = ".".join(processed_components)
