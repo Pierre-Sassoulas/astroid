@@ -740,6 +740,8 @@ class AsStringVisitor:
             if isinstance(value, nodes.Interpolation):
                 string += "{" + next(fields_iter) + "}"
             else:
+                # A template string only holds interpolations and constants
+                assert isinstance(value, nodes.Const)
                 string += _escaped_fstring_literal(value.value, quote)
         return "t" + quote + string + quote
 

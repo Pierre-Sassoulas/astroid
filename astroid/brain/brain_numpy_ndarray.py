@@ -31,7 +31,9 @@ def _numpy_ndarray_class() -> nodes.ClassDef:
     """Build the ndarray class once: it does not depend on the inferred node, and
     building it again on each inference costs time and memory.
     """
-    return _extract_constant_node(_numpy_ndarray_source())
+    ndarray = _extract_constant_node(_numpy_ndarray_source())
+    assert isinstance(ndarray, nodes.ClassDef)
+    return ndarray
 
 
 @cache

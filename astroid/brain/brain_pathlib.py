@@ -40,11 +40,7 @@ def _looks_like_parents_subscript(node: nodes.Subscript) -> bool:
             isinstance(parent, nodes.Module) and parent.name == "pathlib._abc"
             for parent in value.node_ancestors()
         )
-    return (
-        isinstance(value, bases.Instance)
-        and isinstance(value._proxied, nodes.ClassDef)
-        and value.qname() == "pathlib._PathParents"
-    )
+    return isinstance(value, bases.Instance) and value.qname() == "pathlib._PathParents"
 
 
 def infer_parents_subscript(

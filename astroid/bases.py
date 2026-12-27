@@ -75,7 +75,7 @@ def _is_property(
     # An UnboundMethod can proxy a Lambda (a lambda already bound to an
     # instance, like ``A().f``, then assigned in another class body) or even
     # Uninferable, neither of which can carry decorators.
-    target = meth
+    target: nodes.FunctionDef | nodes.Lambda | UnboundMethod | UninferableBase = meth
     while isinstance(target, UnboundMethod):
         target = target._proxied
     if not isinstance(target, nodes.FunctionDef):
@@ -90,10 +90,11 @@ def _is_property(
     }
     # The names are only a guess, and a property-like decorator only makes
     # sense in a class body: a function elsewhere stays a function.
-    if any(name in stripped for name in POSSIBLE_PROPERTIES) and isinstance(
-        meth.parent.frame(), nodes.ClassDef
-    ):
-        return True
+    if any(name in stripped for name in POSSIBLE_PROPERTIES):
+        # A decorated function comes from parsed code, so it has a parent
+        assert meth.parent is not None
+        if isinstance(meth.parent.frame(), nodes.ClassDef):
+            return True
 
     if not meth.decorators:
         return False
@@ -478,7 +479,7 @@ class Instance(BaseInstance):
 class UnboundMethod(Proxy):
     """A special node representing a method not bound to an instance."""
 
-    _proxied: (  # pyright: ignore[reportIncompatibleVariableOverride]
+    _proxied: (  # type: ignore[assignment] # pyright: ignore[reportIncompatibleVariableOverride]
         nodes.FunctionDef | nodes.Lambda | UnboundMethod | UninferableBase
     )
 
@@ -513,7 +514,8 @@ class UnboundMethod(Proxy):
             special_attr = self.special_attributes.lookup(name)
             if not isinstance(special_attr, nodes.Unknown):
                 return iter((special_attr,))
-        return self._proxied.igetattr(name, context)
+        # A Lambda has no igetattr()
+        return self._proxied.igetattr(name, context)  # type: ignore[union-attr]
 
     def infer_call_result(
         self,

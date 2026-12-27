@@ -467,7 +467,7 @@ class OperatorNode(NodeNG):
         context: InferenceContext,
         method_name: str,
         reverse: bool = False,
-    ) -> Generator[InferenceResult]:
+    ) -> Iterator[InferenceResult]:
         """Invoke binary operation inference on the given instance."""
         methods = dunder_lookup.lookup(instance, method_name)
         context = bind_context_to_node(context, instance)
@@ -483,7 +483,9 @@ class OperatorNode(NodeNG):
             if isinstance(other, nodes.Const) and not (
                 isinstance(instance.value, (str, bytes)) and op == "%"
             ):
-                return other.infer_binary_op(opnode, op, instance, context, method)
+                return other.infer_binary_op(
+                    opnode, op, instance, context, method  # type: ignore[arg-type]
+                )
             return (result for result in (nodes.Const(NotImplemented),))
 
         if (

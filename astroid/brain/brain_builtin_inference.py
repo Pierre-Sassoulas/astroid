@@ -12,7 +12,7 @@ from collections.abc import Callable, Iterable, Iterator
 from functools import lru_cache, partial
 from typing import TYPE_CHECKING, NoReturn, Protocol, TypeGuard, cast
 
-from astroid import arguments, bases, helpers, nodes, objects, util
+from astroid import arguments, helpers, nodes, objects, util
 from astroid.bases import Instance
 from astroid.builder import AstroidBuilder
 from astroid.context import InferenceContext
@@ -1198,10 +1198,13 @@ def _infer_str_format_call(
 # dispatcher transform registered for ``nodes.Call``. One transform-list entry
 # per builtin would run its own predicate on every Call node; the dispatcher
 # does the ``isinstance``/name lookup once and routes via this dict.
-_BuiltinInferFn = Callable[
-    [nodes.Call, InferenceContext | None], SuccessfulInferenceResult | None
-]
-_BUILTIN_INFERENCE_FUNCS: dict[str, _BuiltinInferFn] = {
+class _BuiltinTransform(Protocol):
+    def __call__(
+        self, node: nodes.Call, /, *, context: InferenceContext | None
+    ) -> InferenceResult: ...  # pragma: no cover
+
+
+_BUILTIN_INFERENCE_FUNCS: dict[str, _BuiltinTransform] = {
     "bool": infer_bool,
     "super": infer_super,
     "callable": infer_callable,

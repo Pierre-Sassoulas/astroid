@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from abc import ABC, abstractmethod
 from collections.abc import Iterator
-from typing import Self
+from typing import Self, cast
 
 from astroid import bases, helpers, nodes, util
 from astroid.context import InferenceContext
@@ -18,7 +18,7 @@ from astroid.exceptions import (
     InferenceError,
     MroError,
 )
-from astroid.typing import InferenceResult
+from astroid.typing import InferenceResult, SuccessfulInferenceResult
 
 _NameNodes = nodes.AssignAttr | nodes.Attribute | nodes.AssignName | nodes.Name
 
@@ -26,7 +26,7 @@ _NameNodes = nodes.AssignAttr | nodes.Attribute | nodes.AssignName | nodes.Name
 class Constraint(ABC):
     """Represents a single constraint on a variable."""
 
-    def __init__(self, node: nodes.NodeNG, negate: bool) -> None:
+    def __init__(self, node: _NameNodes, negate: bool) -> None:
         self.node = node
         """The node that this constraint applies to."""
         self.negate = negate
@@ -125,9 +125,7 @@ class BooleanConstraint(Constraint):
 class TypeConstraint(Constraint):
     """Represents an "isinstance(x, y)" constraint."""
 
-    def __init__(
-        self, node: nodes.NodeNG, classinfo: nodes.NodeNG, negate: bool
-    ) -> None:
+    def __init__(self, node: _NameNodes, classinfo: nodes.NodeNG, negate: bool) -> None:
         super().__init__(node=node, negate=negate)
         self.classinfo = classinfo
 
@@ -224,7 +222,7 @@ class CallableConstraint(Constraint):
 class EqualityConstraint(Constraint):
     """Represents a "==" or "!=" constraint."""
 
-    def __init__(self, node: nodes.NodeNG, operand: nodes.NodeNG, negate: bool) -> None:
+    def __init__(self, node: _NameNodes, operand: nodes.NodeNG, negate: bool) -> None:
         super().__init__(node=node, negate=negate)
         self.operand = operand
 
@@ -286,7 +284,7 @@ class _CompoundConstraint(Constraint):
 
     def __init__(
         self,
-        node: nodes.NodeNG,
+        node: _NameNodes,
         op: str,
         children: list[Constraint],
         negate: bool,
@@ -422,7 +420,7 @@ def get_constraints(
 
 
 def constraint_applies(
-    constraint_stmt: nodes.NodeNG, stmt: InferenceResult, expr: _NameNodes
+    constraint_stmt: nodes.NodeNG, stmt: SuccessfulInferenceResult, expr: _NameNodes
 ) -> bool:
     """Return True if the constraints generated at constraint_stmt for expr apply
     to the values assigned by stmt.
@@ -495,7 +493,9 @@ def _add_guards_constraints(
     for guard in guards:
         is_if = isinstance(guard, nodes.If)
         constraints = set(_match_constraint(expr, guard.test, invert=is_if))
-        if constraints and not (is_if and _lets_through(guard.body, expr)):
+        if constraints and not (
+            isinstance(guard, nodes.If) and _lets_through(guard.body, expr)
+        ):
             constraints_mapping[guard] = constraints
 
 
@@ -524,15 +524,20 @@ def _preceding_guards(
     attribute names their test reads: a test that does not read a name cannot
     constrain it.
     """
-    by_stmt: dict[nodes.NodeNG, dict[str, tuple[nodes.If | nodes.Assert, ...]]]
-    by_stmt = getattr(stmt.parent, _PRECEDING_GUARDS_ATTR, None)
+    # Only the statements of a block are given: they have a parent
+    parent = stmt.parent
+    assert parent is not None
+    by_stmt = cast(
+        "dict[nodes.NodeNG, dict[str, tuple[nodes.If | nodes.Assert, ...]]] | None",
+        getattr(parent, _PRECEDING_GUARDS_ATTR, None),
+    )
     if by_stmt is None:
         by_stmt = {}
-        setattr(stmt.parent, _PRECEDING_GUARDS_ATTR, by_stmt)
+        setattr(parent, _PRECEDING_GUARDS_ATTR, by_stmt)
     elif (cached := by_stmt.get(stmt)) is not None:
         return cached
     try:
-        stmts = stmt.parent.child_sequence(stmt)
+        stmts = parent.child_sequence(stmt)
     except AstroidError:
         # A type comment annotation is not a child of its parent.
         stmts = [stmt]

@@ -70,7 +70,9 @@ def _infer_first(
     return value
 
 
-def _infer_first_const_value(node, context):
+def _infer_first_const_value(
+    node: InferenceResult, context: InferenceContext | None
+) -> object:
     value = _infer_first(node, context)
     if not isinstance(value, nodes.Const):
         raise UseInferenceDefault
@@ -120,7 +122,7 @@ def infer_func_form(
     try:
         name, names = _find_func_form_arguments(node, context)
         if isinstance(names, nodes.Const) and isinstance(names.value, str):
-            attributes: list[str] = names.value.replace(",", " ").split()
+            attributes: list[object] = [*names.value.replace(",", " ").split()]
 
         # Handle attributes of NamedTuples
         elif not enum:
@@ -140,7 +142,7 @@ def infer_func_form(
             # or mappings.
             if isinstance(names, nodes.Dict):
                 attributes = [
-                    _infer_first(const[0], context).value
+                    _infer_first_const_value(const[0], context)
                     for const in names.items
                     if isinstance(const[0], nodes.Const)
                 ]
@@ -187,7 +189,9 @@ def infer_func_form(
         # Enum class names must be strings; inferring a class with any other
         # name can make consumers crash when they perform string operations.
         raise UseInferenceDefault
-    attributes = [attr for attr in attributes if " " not in attr]
+    field_names = [
+        attr for attr in attributes if isinstance(attr, str) and " " not in attr
+    ]
 
     # If we can't infer the name of the class, don't crash, up to this point
     # we know it is a namedtuple anyway.
@@ -211,12 +215,12 @@ def infer_func_form(
         decorators=None,
     )
     # XXX add __init__(*attributes) method
-    for attr in attributes:
+    for attr in field_names:
         fake_node = nodes.EmptyNode()
         fake_node.parent = class_node
         fake_node.attrname = attr
         class_node.instance_attrs[attr] = [fake_node]
-    return class_node, name, attributes
+    return class_node, name, field_names
 
 
 def _has_namedtuple_base(node: nodes.ClassDef) -> bool:
@@ -485,7 +489,8 @@ def _is_enum_nonmember(value: nodes.NodeNG | None) -> bool:
                 isinstance(inferred, nodes.ClassDef)
                 and inferred.qname() == "enum.nonmember"
             )
-    return False
+        case _:
+            return False
 
 
 def infer_enum_class(node: nodes.ClassDef) -> nodes.ClassDef:
@@ -508,6 +513,8 @@ def infer_enum_class(node: nodes.ClassDef) -> nodes.ClassDef:
 
             stmt = values[0].statement()
             import_stmt = ""
+            # The value assigned to the members, when they are not imported
+            value_node: nodes.NodeNG | None = None
             targets: Sequence[InferenceResult]
             if all(
                 isinstance(value, (nodes.Import, nodes.ImportFrom)) for value in values
@@ -516,6 +523,7 @@ def infer_enum_class(node: nodes.ClassDef) -> nodes.ClassDef:
                 # just like a name bound by an assignment. Its value is
                 # whatever the import binds, so replay the import when
                 # inferring ``value``.
+                assert isinstance(stmt, (nodes.Import, nodes.ImportFrom))
                 if _binds_descriptor(stmt, local):
                     continue
                 import_stmt = stmt.as_string()
@@ -536,19 +544,21 @@ def infer_enum_class(node: nodes.ClassDef) -> nodes.ClassDef:
                     targets = stmt.targets[0].itered()
                 else:
                     targets = stmt.targets
+                value_node = stmt.value
             elif isinstance(stmt, nodes.AnnAssign):
                 targets = [stmt.target]
+                value_node = stmt.value
             else:
                 continue
 
-            if not import_stmt and _is_enum_nonmember(stmt.value):
+            if not import_stmt and _is_enum_nonmember(value_node):
                 continue
 
             inferred_return_value = None
             if import_stmt:
                 inferred_return_value = local
-            elif stmt.value is not None:
-                inferred_return_value = stmt.value.as_string()
+            elif value_node is not None:
+                inferred_return_value = value_node.as_string()
 
             new_targets: list[InferenceResult] = []
             for target in targets:
@@ -598,7 +608,7 @@ def infer_enum_class(node: nodes.ClassDef) -> nodes.ClassDef:
                 for method in node.mymethods():
                     fake.locals[method.name] = [method]
                 new_targets.append(fake.instantiate_class())
-                if not import_stmt and stmt.value is None:
+                if not import_stmt and value_node is None:
                     continue
                 dunder_members[local] = fake
             node.locals[local] = new_targets

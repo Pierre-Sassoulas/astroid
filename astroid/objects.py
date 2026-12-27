@@ -277,7 +277,7 @@ class DictInstance(bases.Instance):
 
 
 def _infer_or_uninferable(
-    context: InferenceContext | None, node: node_classes.NodeNG
+    context: InferenceContext | None, node: NodeNG
 ) -> InferenceResult:
     """Infer *node* in a copy of *context*, or ``Uninferable`` if ambiguous."""
     inferred = util.safe_infer(node, copy_context(context))
@@ -309,7 +309,7 @@ class TemplateStrInstance(bases.Instance):
 
     def _tuple(self, elts: list[InferenceResult]) -> node_classes.Tuple:
         tuple_node = node_classes.Tuple(parent=self._node)
-        tuple_node.postinit(elts=elts)  # type: ignore[arg-type]
+        tuple_node.postinit(elts=elts)
         return tuple_node
 
     def _interpolations(self) -> list[node_classes.Interpolation]:

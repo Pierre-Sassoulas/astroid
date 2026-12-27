@@ -28,7 +28,7 @@ import os
 import types
 from collections.abc import Iterator
 from functools import lru_cache
-from typing import TYPE_CHECKING, Generic, Literal, Self, TypeVar, cast
+from typing import TYPE_CHECKING, Generic, Literal, NoReturn, Self, TypeVar, cast
 
 from astroid import bases, nodes, util
 from astroid.context import InferenceContext, copy_context
@@ -779,7 +779,9 @@ class UnboundMethodModel(BaseFunctionModel["bases.UnboundMethod"]):
         return helpers.object_type(self._instance)
 
     @property
-    def attr___func__(self) -> nodes.FunctionDef | bases.UnboundMethod:
+    def attr___func__(
+        self,
+    ) -> nodes.FunctionDef | nodes.Lambda | bases.UnboundMethod | util.UninferableBase:
         return self._instance._proxied
 
     @property
@@ -841,7 +843,9 @@ class ContextManagerModel(ObjectModel[_InstanceT_co]):
 
 class BoundMethodModel(BaseFunctionModel["bases.BoundMethod"]):
     @property
-    def attr___func__(self) -> nodes.FunctionDef | nodes.Lambda:
+    def attr___func__(
+        self,
+    ) -> nodes.FunctionDef | nodes.Lambda | util.UninferableBase:
         # Proxy depth varies: an instance method accessed through an instance
         # proxies another method proxy, a classmethod on its class or a lambda
         # class attribute proxies the function directly.
@@ -875,7 +879,7 @@ class GeneratorBaseModel(
             setattr(type(self), IMPL_PREFIX + name, property(patched))
 
     @property
-    def attr___get__(self):
+    def attr___get__(self) -> NoReturn:
         # Generators are not descriptors
         raise AttributeInferenceError(target=self._instance, attribute="__get__")
 
@@ -1214,33 +1218,41 @@ class TemplateStrModel(InstanceModel):
     """
 
     @property
-    def attr_strings(self):
-        return self._instance.template_strings()
+    def _template(self) -> objects.TemplateStrInstance:
+        return cast("objects.TemplateStrInstance", self._instance)
 
     @property
-    def attr_values(self):
-        return self._instance.template_values()
+    def attr_strings(self) -> node_classes.Tuple:
+        return self._template.template_strings()
 
     @property
-    def attr_interpolations(self):
-        return self._instance.template_interpolations()
+    def attr_values(self) -> node_classes.Tuple:
+        return self._template.template_values()
+
+    @property
+    def attr_interpolations(self) -> node_classes.Tuple:
+        return self._template.template_interpolations()
 
 
 class InterpolationModel(InstanceModel):
     """Object model for ``string.templatelib.Interpolation`` instances."""
 
     @property
-    def attr_value(self):
-        return self._instance.interpolation_value()
+    def _interpolation(self) -> objects.InterpolationInstance:
+        return cast("objects.InterpolationInstance", self._instance)
 
     @property
-    def attr_expression(self):
-        return self._instance.interpolation_expression()
+    def attr_value(self) -> InferenceResult:
+        return self._interpolation.interpolation_value()
 
     @property
-    def attr_conversion(self):
-        return self._instance.interpolation_conversion()
+    def attr_expression(self) -> node_classes.Const:
+        return self._interpolation.interpolation_expression()
 
     @property
-    def attr_format_spec(self):
-        return self._instance.interpolation_format_spec()
+    def attr_conversion(self) -> node_classes.Const:
+        return self._interpolation.interpolation_conversion()
+
+    @property
+    def attr_format_spec(self) -> InferenceResult:
+        return self._interpolation.interpolation_format_spec()

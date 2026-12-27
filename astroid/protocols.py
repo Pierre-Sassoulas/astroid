@@ -663,7 +663,7 @@ def type_alias_assigned_stmts(
     node: node_classes.AssignedStmtsPossibleNode = None,
     context: InferenceContext | None = None,
     assign_path: list[int] | None = None,
-) -> Any:
+) -> Generator[InferenceResult, None, InferenceErrorInfo]:
     """The name of a ``type`` statement is bound to a ``typing.TypeAliasType``,
     not to the aliased value.
     """
@@ -1273,7 +1273,7 @@ def starred_assigned_stmts(  # noqa: C901
                 lineno=self.lineno,
                 col_offset=self.col_offset,
             )
-            unpacked.postinit(elts=found_element)
+            unpacked.postinit(elts=cast("list[InferenceResult]", found_element))
             yield unpacked
             return
 

@@ -2882,8 +2882,6 @@ class ClassDef(
         self,
     ) -> Generator[node_classes.Const, None, Sequence[InferenceResult] | None]:
         """Return an iterator with the inferred slots."""
-        from astroid import objects  # pylint: disable=import-outside-toplevel
-
         if "__slots__" not in self.locals:
             return None
         try:

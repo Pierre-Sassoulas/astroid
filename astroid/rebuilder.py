@@ -206,7 +206,7 @@ class TreeRebuilder:
 
     if TYPE_CHECKING:  # noqa: C901
 
-        @overload
+        @overload  # type: ignore[performance-limit]
         def visit(self, node: ast.arg, parent: nodes.NodeNG) -> nodes.AssignName: ...
 
         @overload

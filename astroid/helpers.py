@@ -129,7 +129,7 @@ def _object_type_is_subclass(
     # Instances are not types, but PEP 604 unions, represented by
     # bases.UnionType, are a special kind of instance that stands for
     # several types.
-    class_seq = []
+    class_seq: list[InferenceResult] = []
     for item in class_or_seq:
         if isinstance(item, bases.UnionType):
             class_seq.extend(_union_members([item]))

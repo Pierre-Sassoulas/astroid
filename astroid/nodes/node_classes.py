@@ -1832,9 +1832,6 @@ class Call(NodeNG):
         self, context: InferenceContext | None = None
     ) -> Generator[InferenceResult, None, InferenceErrorInfo]:
         """Infer a Call node by trying to guess what the function returns."""
-        # pylint: disable-next=import-outside-toplevel
-        from astroid.nodes import ClassDef, FunctionDef, Lambda
-
         callcontext = copy_context(context)
         callcontext.boundnode = None
         if context is not None:
@@ -5734,7 +5731,7 @@ def _infer_templatelib_instance(
     node: TemplateStr | Interpolation,
     classname: str,
     context: InferenceContext | None,
-) -> Generator[InferenceResult, None, InferenceErrorInfo | None]:
+) -> Generator[InferenceResult]:
     """Infer an instance of a ``string.templatelib`` class (3.14+).
 
     The standard library defines ``Template`` / ``Interpolation`` via
@@ -5799,8 +5796,8 @@ class TemplateStr(NodeNG):
         yield from self.values
 
     def _infer(
-        self, context: InferenceContext | None = None, **kwargs: Any
-    ) -> Generator[InferenceResult, None, InferenceErrorInfo | None]:
+        self, context: InferenceContext | None = None, **kwargs: object
+    ) -> Generator[InferenceResult]:
         # A t-string evaluates to a ``string.templatelib.Template`` instance
         # at runtime, not to a ``str`` (unlike an f-string / JoinedStr).
         yield from _infer_templatelib_instance(self, "Template", context)
@@ -5878,8 +5875,8 @@ class Interpolation(NodeNG):
             yield self.format_spec
 
     def _infer(
-        self, context: InferenceContext | None = None, **kwargs: Any
-    ) -> Generator[InferenceResult, None, InferenceErrorInfo | None]:
+        self, context: InferenceContext | None = None, **kwargs: object
+    ) -> Generator[InferenceResult]:
         # An interpolation field evaluates to a
         # ``string.templatelib.Interpolation`` instance at runtime.
         yield from _infer_templatelib_instance(self, "Interpolation", context)

@@ -41,11 +41,10 @@ from astroid.typing import (
     AstroidManagerBrain,
     InferenceResult,
     TransformFn,
-    _SuccessfulInferenceResultT,
 )
 
 if TYPE_CHECKING:
-    from astroid.transforms import _Predicate
+    from astroid.transforms import _Predicate, _VisitedNodeT
 
 ZIP_IMPORT_EXTS = (".zip", ".egg", ".whl", ".pyz", ".pyzw")
 
@@ -55,9 +54,9 @@ class _TransformRegistration(Protocol):
 
     def __call__(
         self,
-        node_class: type[_SuccessfulInferenceResultT],
-        transform: TransformFn[_SuccessfulInferenceResultT],
-        predicate: _Predicate[_SuccessfulInferenceResultT] | None = None,
+        node_class: type[_VisitedNodeT],
+        transform: TransformFn[_VisitedNodeT],
+        predicate: _Predicate[_VisitedNodeT] | None = None,
     ) -> None: ...  # pragma: no cover
 
 
