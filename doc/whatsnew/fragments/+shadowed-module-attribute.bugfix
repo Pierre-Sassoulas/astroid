@@ -1,0 +1,4 @@
+An attribute of a module is no longer inferred as a value that the module replaces
+later. With ``fruit = None`` followed by ``class fruit:`` in a module, ``module.fruit``
+was inferred as both ``None`` and the class from another module. This is why
+``ancestors()`` of a class inheriting from ``enum.Enum`` started with ``NoneType``.
