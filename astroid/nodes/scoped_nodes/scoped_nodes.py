@@ -37,6 +37,7 @@ from astroid.exceptions import (
     StatementMissing,
     TooManyLevelsError,
 )
+from astroid.filter_statements import _filter_stmts
 from astroid.interpreter.dunder_lookup import lookup
 from astroid.interpreter.objectmodel import ClassModel, FunctionModel, ModuleModel
 from astroid.manager import AstroidManager
@@ -373,6 +374,17 @@ class Module(LocalsDictNodeNG):
                     target=self, attribute=name, context=context
                 ) from exc
         result = [n for n in result if not isinstance(n, node_classes.DelName)]
+        if (
+            len(result) > 1
+            and name_in_locals
+            and self.pure_python
+            and all(n.root() is self for n in result)
+        ):
+            # Seen from outside, the module has run until its end: an assignment
+            # that a later one of the same block replaces is not reachable.
+            # Assignments made from another module (``sys.path = []``) can
+            # happen at any time, so nothing is removed when there is one.
+            result = _filter_stmts(self, result, self, 0)
         if result:
             return result
         raise AttributeInferenceError(target=self, attribute=name, context=context)

@@ -179,7 +179,67 @@ class ModuleNodeTest(ModuleLoader, unittest.TestCase):
         """
         astroid = builder.parse(data, __name__)
         # test del statement not returned by getattr
-        self.assertEqual(len(astroid.getattr("appli")), 2, astroid.getattr("appli"))
+        (appli,) = astroid.getattr("appli")
+        self.assertIsInstance(appli.parent, nodes.AugAssign)
+
+    def test_module_getattr_replaced_assignment(self) -> None:
+        """A name that the module assigns again only has its last value."""
+        module = builder.parse("""
+            fruit = None
+            class fruit:
+                pass
+            """)
+        (fruit,) = module.getattr("fruit")
+        self.assertIsInstance(fruit, nodes.ClassDef)
+        self.assertEqual([type(i) for i in module.igetattr("fruit")], [nodes.ClassDef])
+
+    def test_module_getattr_keeps_reachable_assignments(self) -> None:
+        """Assignments that do not replace each other are all kept."""
+        module = builder.parse("""
+            if cat:
+                color = "black"
+            else:
+                color = "white"
+
+            def paint():
+                global food
+                food = "banana"
+            food = "apple"
+            """)
+        self.assertEqual(
+            [i.value for i in module.igetattr("color")], ["black", "white"]
+        )
+        self.assertEqual(
+            [i.value for i in module.igetattr("food")], ["banana", "apple"]
+        )
+
+    def test_module_getattr_keeps_assignments_from_another_module(self) -> None:
+        """An assignment made from another module can happen at any time."""
+        basket = builder.parse(
+            """
+            fruit = None
+            fruit = "apple"
+            """,
+            "basket",
+        )
+        builder.parse("""
+            import basket
+            basket.fruit = "banana"
+            """)
+        self.assertEqual(
+            [i.value for i in basket.igetattr("fruit")], [None, "apple", "banana"]
+        )
+
+    def test_enum_base_is_not_none(self) -> None:
+        """``enum`` sets ``Enum = None`` before it defines the class."""
+        child = builder.extract_node("""
+            import enum
+            class Color(enum.Enum):
+                red = 1
+            """)
+        self.assertEqual(
+            [a.qname() for a in child.ancestors()], ["enum.Enum", "builtins.object"]
+        )
 
     def test_relative_to_absolute_name(self) -> None:
         # package

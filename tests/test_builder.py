@@ -539,14 +539,14 @@ class BuilderTest(unittest.TestCase):
 
     def test_socket_build(self) -> None:
         astroid = self.builder.module_build(socket)
-        # XXX just check the first one. Actually 3 objects are inferred (look at
-        # the socket module) but the last one as those attributes dynamically
-        # set and astroid is missing this.
-        for fclass in astroid.igetattr("socket"):
-            self.assertIn("connect", fclass)
-            self.assertIn("send", fclass)
-            self.assertIn("close", fclass)
-            break
+        # ``from _socket import *`` brings a first ``socket``, the class that the
+        # module defines after it replaces it and inherits from it.
+        inferred = list(astroid.igetattr("socket"))
+        self.assertEqual(len(inferred), 1)
+        fclass = inferred[0]
+        self.assertEqual(fclass.qname(), "socket.socket")
+        for name in ("connect", "send", "close"):
+            self.assertTrue(fclass.getattr(name))
 
     def test_gen_expr_var_scope(self) -> None:
         data = "l = list(n for n in range(10))\n"
